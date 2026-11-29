@@ -4,6 +4,7 @@
 /.nextflow*
 /work/
 /reference/
+/knowledge/
 /downloads/
 /alignments/
 __pycache__/
