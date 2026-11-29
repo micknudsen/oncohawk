@@ -62,7 +62,8 @@ nextflow run . --workflow prepare_reference_bundle -profile docker,test \
 
 Prepare the version 1 knowledge bundle for adult AML and MDS review. For an offline
 run, have the pinned runtime and container image available locally. Use a fresh
-output directory and the reference bundle from the preceding step.
+output directory and the reference bundle from the preceding step. Preparation reads
+each reference artifact once to verify its SHA-256 digest against the reference manifest.
 
 ```bash
 NXF_OFFLINE=true nextflow run . --workflow prepare_knowledge_bundle -profile docker \
@@ -84,7 +85,7 @@ genes have a row for each disease. The rows support expert review of SNVs and sh
 indels during initial diagnostic workup. For example, establishing the MDS
 KMT2A-PTD finding requires evidence of a partial tandem duplication.
 
-Analyze small paired-end fixtures against that prepared bundle:
+Analyze small paired-end fixtures against the reference bundle:
 
 ```bash
 nextflow run . -profile docker,test \

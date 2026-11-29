@@ -4,8 +4,6 @@ include { ONCOHAWK } from './workflows/oncohawk'
 
 workflow {
     main:
-    if (!(params.workflow in ['oncohawk', 'prepare_reference_bundle', 'prepare_knowledge_bundle']))
-        error("Unknown workflow '${params.workflow}'; choose oncohawk, prepare_reference_bundle or prepare_knowledge_bundle")
     workflow_parameters = [
         oncohawk: ['input', 'reference_bundle', 'verify_bundle_checksums'],
         prepare_knowledge_bundle: ['reference_bundle'],
@@ -14,6 +12,8 @@ workflow {
             'annotation_fasta', 'vep_cache', 'annotation_fasta_sha256', 'vep_cache_sha256',
             'annotation_fasta_identity', 'vep_cache_identity'],
     ]
+    if (!workflow_parameters.containsKey(params.workflow))
+        error("Unknown workflow '${params.workflow}'; choose oncohawk, prepare_reference_bundle or prepare_knowledge_bundle")
     supported = ['workflow', 'outdir'] + workflow_parameters[params.workflow]
     if (params.workflow == 'oncohawk') {
         if (!(params._oncohawk_output_path instanceof java.net.URI))

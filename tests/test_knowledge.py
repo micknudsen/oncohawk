@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -82,6 +83,17 @@ class KnowledgePreparationTests(unittest.TestCase):
         }.items():
             for term in terms:
                 self.assertIn(term, by_gene[membership]["note"], membership)
+
+    def test_corrupt_reference_artifact_fails_before_publication(self):
+        damaged = self.directory / "damaged-reference"
+        shutil.copytree(self.directory / "reference", damaged)
+        fasta = damaged / "reference.fa"
+        fasta.write_bytes(fasta.read_bytes().replace(b"T", b"C"))
+        result = self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", str(damaged),
+                                   "--outdir", "review")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Reference-bundle checksum mismatch: reference.fa", result.stdout)
+        self.assertFalse((self.directory / "review").exists())
 
     def test_damaged_shipped_table_fails_before_publication(self):
         snapshot = self.directory / "damaged-checkout"
