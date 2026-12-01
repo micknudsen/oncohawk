@@ -36,9 +36,9 @@ and a single dash for native Nextflow options: **`-profile slurm`**, not
 `--profile slurm`. Native options such as `-c`, `-C`, `-resume`, and diagnostic
 flags retain their normal behavior.
 
-All three workflows accept `workflow` and `outdir`. Analysis also accepts
-`input`, `reference_bundle`, and `verify_bundle_checksums`. Knowledge preparation
-accepts `reference_bundle`. Reference preparation accepts the [reference input,
+All three workflows accept `workflow` and `outdir`. Analysis and knowledge preparation
+both accept `reference_bundle` and `verify_bundle_checksums`. Analysis also accepts
+`input`. Reference preparation accepts the [reference input,
 download, checksum, and source-identity parameters](docs/reference-bundle.md#inputs-and-masking).
 
 Root `main.nf` owns selection and publication; implementations live in `workflows/`. Root `nextflow.config` loads shared and selected-workflow settings from `conf/`, preserving process-selector isolation. Modules remain shared. The former `pipelines/reference` and `pipelines/alignment` entrypoints are removed.
@@ -62,8 +62,11 @@ nextflow run . --workflow prepare_reference_bundle -profile docker,test \
 
 Prepare the version 1 knowledge bundle for adult AML and MDS review. For an offline
 run, have the pinned runtime and container image available locally. Use a fresh
-output directory and the reference bundle from the preceding step. Preparation reads
-each reference artifact once to verify its SHA-256 digest against the reference manifest.
+output directory and the reference bundle from the preceding step. By default,
+preparation checks the reference manifest, required paths, and file inventory.
+Add `--verify_bundle_checksums` to have the launcher read each reference artifact
+and compare its SHA-256 digest with the manifest before submitting the assembly task.
+Both modes record the SHA-256 of the supplied reference manifest in the knowledge bundle.
 
 ```bash
 NXF_OFFLINE=true nextflow run . --workflow prepare_knowledge_bundle -profile docker \

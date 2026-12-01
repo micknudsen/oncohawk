@@ -6,7 +6,7 @@ workflow {
     main:
     workflow_parameters = [
         oncohawk: ['input', 'reference_bundle', 'verify_bundle_checksums'],
-        prepare_knowledge_bundle: ['reference_bundle'],
+        prepare_knowledge_bundle: ['reference_bundle', 'verify_bundle_checksums'],
         prepare_reference_bundle: ['fasta', 'exclusions_bed', 'downloads_dir', 'download_ca_bundle',
             'fasta_sha256', 'exclusions_bed_sha256', 'fasta_identity', 'exclusions_bed_identity',
             'annotation_fasta', 'vep_cache', 'annotation_fasta_sha256', 'vep_cache_sha256',

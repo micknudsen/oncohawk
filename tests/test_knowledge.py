@@ -84,16 +84,32 @@ class KnowledgePreparationTests(unittest.TestCase):
             for term in terms:
                 self.assertIn(term, by_gene[membership]["note"], membership)
 
-    def test_corrupt_reference_artifact_fails_before_publication(self):
+    def test_reference_artifact_checksums_are_opt_in(self):
         damaged = self.directory / "damaged-reference"
         shutil.copytree(self.directory / "reference", damaged)
         fasta = damaged / "reference.fa"
         fasta.write_bytes(fasta.read_bytes().replace(b"T", b"C"))
+        for output, options in [("default-checks", []), ("explicit-false", ["--verify_bundle_checksums", "false"])]:
+            with self.subTest(output=output):
+                result = self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", str(damaged),
+                                           "--outdir", output, *options)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                manifest = json.loads((self.directory / output / "bundle.json").read_bytes())
+                self.assertEqual(manifest["reference_manifest_sha256"],
+                                 hashlib.sha256((damaged / "bundle.json").read_bytes()).hexdigest())
+
         result = self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", str(damaged),
-                                   "--outdir", "review")
+                                   "--outdir", "review", "--verify_bundle_checksums")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("Reference-bundle checksum mismatch: reference.fa", result.stdout)
         self.assertFalse((self.directory / "review").exists())
+
+        fasta.unlink()
+        result = self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", str(damaged),
+                                   "--outdir", "missing-artifact")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Reference-bundle artifact missing: reference.fa", result.stdout)
+        self.assertFalse((self.directory / "missing-artifact").exists())
 
     def test_damaged_shipped_table_fails_before_publication(self):
         snapshot = self.directory / "damaged-checkout"
