@@ -1,6 +1,6 @@
 # Workflow process names
 
-Both workflows name their processes by responsibility: **subject or role first, action last**. These names appear in the console, trace, reports, DAG, and scheduler jobs. The alignment and annotation references have explicit, parallel names for equivalent operations.
+The workflows name their processes by responsibility: **subject or role first, action last**. These names appear in the console, trace, reports, DAG, and scheduler jobs. The alignment and annotation references have explicit, parallel names for equivalent operations.
 
 Workflow imports alias the underlying modules. The nf-core module files and their tool names remain unchanged. Use the workflow names below in site configuration selectors, for example `withName: READS_ALIGN`.
 
@@ -19,6 +19,10 @@ Workflow imports alias the underlying modules. The nf-core module files and thei
 | `BWAMEM2_INDEX` | `ALIGNMENT_MAPPER_INDEX` | bwa-mem2 index |
 | `PICARD_CREATESEQUENCEDICTIONARY` | `ALIGNMENT_SEQUENCE_DICTIONARY_CREATE` | Picard CreateSequenceDictionary |
 | `REFERENCE_BUNDLE` | `REFERENCE_BUNDLE_ASSEMBLE` | Local bundle packaging |
+
+## Knowledge preparation
+
+`KNOWLEDGE_BUNDLE_ASSEMBLE` validates and packages the reviewed gene table and records the digest of the supplied reference manifest.
 
 ## Sample analysis
 

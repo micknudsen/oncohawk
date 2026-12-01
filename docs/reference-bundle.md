@@ -1,6 +1,6 @@
 # Prepare a reference bundle
 
-The reference-preparation entry point, `nextflow run . --workflow prepare_reference_bundle`, validates reference inputs, decompresses a gzipped FASTA, hard-masks BED intervals with `N`, and builds bwa-mem2 indexes, a FASTA index, and a sequence dictionary from that exact masked sequence. It also prepares a matching RefSeq-only VEP cache and a separate unmasked Ensembl annotation FASTA/index, validates compatibility, and publishes the reusable bundle after successful validation and tool execution. This selection runs only reference preparation; it needs no sample sheet and does not run analysis. Selecting `prepare_knowledge_bundle` instead fails immediately because knowledge compilation is deferred. Replace `.` with the checkout path to launch from another directory; relative input and output paths resolve from the launch directory.
+The reference-preparation entry point, `nextflow run . --workflow prepare_reference_bundle`, validates reference inputs, decompresses a gzipped FASTA, hard-masks BED intervals with `N`, and builds bwa-mem2 indexes, a FASTA index, and a sequence dictionary from that exact masked sequence. It also prepares a matching RefSeq-only VEP cache and a separate unmasked Ensembl annotation FASTA/index, validates compatibility, and publishes the reusable bundle after successful validation and tool execution. This selection runs only reference preparation; it needs no sample sheet and does not run analysis. The separate knowledge-preparation workflow accepts the published reference bundle as input. Replace `.` with the checkout path to launch from another directory; relative input and output paths resolve from the launch directory.
 
 ## Runtime pins
 
@@ -15,8 +15,8 @@ Required CI checks every installed module file against its pinned upstream Git o
 ## Inputs and masking
 
 Reference preparation accepts only the pipeline parameter names below plus
-`workflow`. Analysis-only parameters such as `input`, `reference_bundle`, and
-`verify_bundle_checksums` are rejected before input processing or task submission.
+`workflow`. Supplying `input`, `reference_bundle`, or `verify_bundle_checksums`
+to reference preparation causes an error before input processing or task submission.
 The [strict parameter policy](../README.md) applies to CLI, parameter files, and
 configuration files, including previously ignored custom parameters. Select a
 Nextflow profile with `-profile` (one dash); `--profile` fails with a correction.

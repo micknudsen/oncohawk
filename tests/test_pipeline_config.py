@@ -76,9 +76,9 @@ class PipelineConfigurationTests(unittest.TestCase):
                                 self.assertEqual(enabled.group(1), "false", result.stdout)
                         if selected != "oncohawk":
                             self.assertNotIn("params._oncohawk_output_path", result.stdout)
-                        if selected != "prepare_knowledge_bundle":
-                            expected = "reference" if selected == "prepare_reference_bundle" else "results"
-                            self.assertIn(f"params.outdir = '{expected}'", result.stdout)
+                        expected = {"prepare_reference_bundle": "reference", "oncohawk": "results",
+                                    "prepare_knowledge_bundle": "knowledge"}[selected]
+                        self.assertIn(f"params.outdir = '{expected}'", result.stdout)
                         if profile == "slurm":
                             self.assertIn("process.executor = 'slurm'", result.stdout)
                             self.assertIn("process.maxRetries = 1", result.stdout)

@@ -59,7 +59,8 @@ class WorkflowDispatchTests(unittest.TestCase):
 
     def test_rejects_all_unknown_names_in_order_for_each_workflow_selection(self):
         for selection, foreign in [([], "fasta"), (["--workflow", "oncohawk"], "fasta"),
-                                   (["--workflow", "prepare_reference_bundle"], "input")]:
+                                   (["--workflow", "prepare_reference_bundle"], "input"),
+                                   (["--workflow", "prepare_knowledge_bundle"], "input")]:
             with self.subTest(selection=selection), tempfile.TemporaryDirectory() as directory:
                 result = self.run_workflow(directory, [*selection, "--zeta", "1", "--profile", "slurm",
                                                        "--_typo=1", "--outidr", "wrong",
@@ -144,22 +145,35 @@ class WorkflowDispatchTests(unittest.TestCase):
                         "run", str(PROJECT), "--workflow", "prepare_knowledge_bundle",
                     ], cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                     self.assertNotEqual(result.returncode, 0, result.stdout)
-                    self.assertIn("prepare_knowledge_bundle is not yet implemented", result.stdout)
+                    self.assertIn("Knowledge preparation requires --reference_bundle", result.stdout)
                     self.assertNotIn("Submitted process", result.stdout)
                     self.assertNotIn("There's no process matching config selector", result.stdout)
                     self.assertFalse((Path(directory) / "reference").exists())
 
-    def test_knowledge_workflow_reports_unimplemented_without_other_inputs(self):
+    def test_knowledge_preparation_requires_a_reference_bundle(self):
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run([
                 os.environ.get("NEXTFLOW", "nextflow"), "run", str(PROJECT),
                 "--workflow", "prepare_knowledge_bundle", "--outdir", "knowledge",
             ], cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             self.assertNotEqual(result.returncode, 0, result.stdout)
-            self.assertIn("prepare_knowledge_bundle is not yet implemented", result.stdout)
+            self.assertIn("Knowledge preparation requires --reference_bundle", result.stdout)
             self.assertNotIn("requires --input", result.stdout)
             self.assertNotIn("Submitted process", result.stdout)
             self.assertFalse((Path(directory) / "knowledge").exists())
+
+    def test_knowledge_preparation_rejects_an_unusable_reference_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            reference.mkdir()
+            (reference / "bundle.json").write_text('{"bundle_format_version": 3}')
+            result = self.run_workflow(directory, ["--workflow", "prepare_knowledge_bundle",
+                                                   "--reference_bundle", "reference", "--outdir", "review",
+                                                   "-profile", "docker,test"])
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn("Reference bundle", result.stdout)
+            self.assertFalse((root / "review").exists())
 
     def test_unknown_workflow_fails_before_inputs_or_tasks(self):
         with tempfile.TemporaryDirectory() as directory:

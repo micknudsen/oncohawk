@@ -1,6 +1,6 @@
 # Oncohawk
 
-Oncohawk is a Nextflow workflow for tumor-only short-read DNA WGS analysis. It prepares a reusable **reference bundle** and aligns gzipped FASTQ pairs to produce one coordinate-sorted, indexed BAM per sample with duplicates marked and retained. A sample sheet can combine multiple samples, libraries, lanes, and FASTQ chunks, with optional adapter settings for each mate in each row. Read groups are preserved, and duplicate detection combines lanes within each library while keeping distinct libraries separate. Default analysis continues through tumor-only Mutect2 and FilterMutectCalls, producing an indexed compressed SNV/INDEL VCF per sample with PASS and rejected records retained. Offline VEP adds a separate indexed RefSeq consequence-annotated callset for every sample. Other variant classes, knowledge compilation, and reporting remain deferred.
+Oncohawk is a Nextflow workflow for tumor-only short-read DNA WGS analysis. It prepares a reusable **reference bundle** and aligns gzipped FASTQ pairs to produce one coordinate-sorted, indexed BAM per sample with duplicates marked and retained. A sample sheet can combine multiple samples, libraries, lanes, and FASTQ chunks, with optional adapter settings for each mate in each row. Read groups are preserved, and duplicate detection combines lanes within each library while keeping distinct libraries separate. Default analysis continues through tumor-only Mutect2 and FilterMutectCalls, producing an indexed compressed SNV/INDEL VCF per sample with PASS and rejected records retained. Offline VEP adds a separate indexed RefSeq consequence-annotated callset for every sample. A separate workflow prepares the curated AML/MDS knowledge bundle for expert review.
 
 The [annotation acceptance record](docs/variant-annotation-acceptance.md) maps the new resource and consequence checks. The [small variant acceptance record](docs/small-variants-acceptance.md) describes the added calling/filtering checks. The [milestone 1 acceptance record](docs/milestone-1-acceptance.md) maps the original scope to tests and recorded results as of 2026-11-01. The [architecture migration acceptance record](docs/architecture-migration-acceptance.md) tracks the later shared entrypoint, sample layout, and execution diagnostics separately.
 
@@ -12,7 +12,7 @@ Run the compact acceptance tests from the checkout:
 python3 -m unittest discover -s tests -v
 ```
 
-These tests run real reference preparation, alignment, variant calling/filtering, offline annotation, and their composition with Docker through the public workflow interfaces. The `docker,test` profiles limit execution to compact fixtures; full-human-reference runs belong on the production cluster.
+These tests run real reference preparation, knowledge preparation, alignment, variant calling/filtering, offline annotation, and their composition with Docker through the public workflow interfaces. The `docker,test` profiles limit execution to compact fixtures; full-human-reference runs belong on the production cluster.
 
 Launch the repository root with `nextflow run .`. Each invocation selects one workflow:
 
@@ -20,7 +20,7 @@ Launch the repository root with `nextflow run .`. Each invocation selects one wo
 | --- | --- | --- |
 | Omit `--workflow`, or use `--workflow oncohawk` | Align the sample sheet, call/filter small variants, and annotate against an existing reference bundle. | `results` |
 | `--workflow prepare_reference_bundle` | Prepare a reusable reference bundle explicitly. | `reference` |
-| `--workflow prepare_knowledge_bundle` | Fail immediately with a not-yet-implemented error. | None |
+| `--workflow prepare_knowledge_bundle` | Prepare the AML/MDS knowledge bundle from the shipped table and a local reference bundle. | `knowledge` |
 
 Unknown workflow names fail before tasks start. Analysis requires no knowledge bundle and does not prepare missing bundles automatically. Override the selected output root with `--outdir`; relative paths resolve from the launch directory. To launch elsewhere, replace `.` with the checkout path.
 
@@ -36,12 +36,10 @@ and a single dash for native Nextflow options: **`-profile slurm`**, not
 `--profile slurm`. Native options such as `-c`, `-C`, `-resume`, and diagnostic
 flags retain their normal behavior.
 
-Supported names depend on the selected workflow. Both implemented workflows
-accept `workflow` and `outdir`. Analysis additionally accepts `input`,
-`reference_bundle`, and `verify_bundle_checksums`; reference preparation accepts
-the [reference input, download, checksum, and source-identity parameters](docs/reference-bundle.md#inputs-and-masking).
-Parameters belonging only to the other workflow are rejected. Knowledge-bundle
-selection retains its not-yet-implemented diagnostic.
+All three workflows accept `workflow` and `outdir`. Analysis and knowledge preparation
+both accept `reference_bundle` and `verify_bundle_checksums`. Analysis also accepts
+`input`. Reference preparation accepts the [reference input,
+download, checksum, and source-identity parameters](docs/reference-bundle.md#inputs-and-masking).
 
 Root `main.nf` owns selection and publication; implementations live in `workflows/`. Root `nextflow.config` loads shared and selected-workflow settings from `conf/`, preserving process-selector isolation. Modules remain shared. The former `pipelines/reference` and `pipelines/alignment` entrypoints are removed.
 
@@ -62,7 +60,35 @@ nextflow run . --workflow prepare_reference_bundle -profile docker,test \
   --outdir /path/to/new-bundle
 ```
 
-Analyze small paired-end fixtures against that prepared bundle:
+Prepare the version 1 knowledge bundle for adult AML and MDS review. For an offline
+run, have the pinned runtime and container image available locally. Use a fresh
+output directory and the reference bundle from the preceding step. By default,
+preparation checks the reference manifest, required paths, and file inventory.
+Add `--verify_bundle_checksums` to have the launcher read each reference artifact
+and compare its SHA-256 digest with the manifest before submitting the assembly task.
+Both modes record the SHA-256 of the supplied reference manifest in the knowledge bundle.
+
+```bash
+NXF_OFFLINE=true nextflow run . --workflow prepare_knowledge_bundle -profile docker \
+  --reference_bundle /path/to/new-bundle --outdir knowledge
+less -S knowledge/genes.tsv
+python3 -m json.tool knowledge/bundle.json
+shasum -a 256 knowledge/genes.tsv /path/to/new-bundle/bundle.json
+```
+
+Compare the two hashes, in order, with `genes_sha256` and `reference_manifest_sha256`
+in the knowledge manifest. The first covers the published bytes of the reviewed
+[gene table](assets/knowledge/genes.tsv). The second identifies the exact reference
+manifest across directory moves. Each table row gives a disease, approved symbol,
+HGNC ID, source group, citation, and alteration note. An em dash indicates that
+the row has no additional note. The two ELN 2022 Table 4 groups contribute 16
+diagnostic/actionable and 20 additional AML genes. The 31 MDS genes follow IPSS-M,
+selected for prognostic assessment in the Danish ALG MDS guideline v2.1. Shared
+genes have a row for each disease. The rows support expert review of SNVs and short
+indels during initial diagnostic workup. For example, establishing the MDS
+KMT2A-PTD finding requires evidence of a partial tandem duplication.
+
+Analyze small paired-end fixtures against the reference bundle:
 
 ```bash
 nextflow run . -profile docker,test \
