@@ -28,6 +28,7 @@ workflow {
     reference = channel.empty()
     knowledge = channel.empty()
     completed = channel.empty()
+    reports = channel.empty()
     variants = channel.empty()
     if (params.workflow == 'prepare_knowledge_bundle') {
         PREPARE_KNOWLEDGE_BUNDLE()
@@ -41,12 +42,14 @@ workflow {
         ONCOHAWK()
         completed = ONCOHAWK.out.samples
         variants = ONCOHAWK.out.variants
+        reports = ONCOHAWK.out.reports
     }
 
     publish:
     knowledge_bundle = knowledge
     reference_bundle = reference
     samples = completed
+    sample_reports = reports
     small_variants = variants
 }
 
@@ -60,6 +63,11 @@ output {
         path { artifact ->
             artifact >> artifact.name
         }
+        mode 'copy'
+        overwrite false
+    }
+    sample_reports {
+        path { meta, _json, _html -> "samples/${meta.sample}/reports/" }
         mode 'copy'
         overwrite false
     }

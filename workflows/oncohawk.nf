@@ -1,4 +1,5 @@
-include { validatePreparedKnowledge } from './prepared_knowledge'
+include { preparedKnowledge } from './prepared_knowledge'
+include { SMALL_VARIANTS_REPORT } from '../modules/local/small_variants_report'
 include { preparedReference } from './prepared_reference'
 include { ENSEMBLVEP_VEP as VARIANT_CONSEQUENCES_ANNOTATE } from '../modules/nf-core/ensemblvep/vep/main'
 include { CUTADAPT as READS_TRIM } from '../modules/nf-core/cutadapt/main'
@@ -115,7 +116,7 @@ workflow ONCOHAWK {
         error('Analysis output selection must use --outdir; do not override native outputDir or -output-dir')
     verify_checksums = params.verify_bundle_checksums.toString().toBoolean()
     reference = preparedReference(params.reference_bundle, verify_checksums)
-    validatePreparedKnowledge(params.knowledge_bundle, reference.manifest, verify_checksums)
+    knowledge = preparedKnowledge(params.knowledge_bundle, reference.manifest, verify_checksums)
     sheet = file(params.input, checkIfExists: true)
     inputs = channel.of(sheet)
         .splitCsv(quote: '"').toList()
@@ -152,7 +153,12 @@ workflow ONCOHAWK {
         channel.value([[:], reference.annotation_fasta]), channel.value([reference.annotation_fai, reference.annotation_synonyms]), [[], []]
     )
 
+    SMALL_VARIANTS_REPORT(VARIANT_CONSEQUENCES_ANNOTATE.out.vcf, knowledge.genes, knowledge.regions,
+                          reference.gene_mapping, projectDir.resolve('bin/small_variant_report.py'),
+                          projectDir.resolve('bin/render_small_variants.py'))
+
     emit:
+    reports = SMALL_VARIANTS_REPORT.out
     samples = completed
     variants = filtered.mix(VARIANT_CONSEQUENCES_ANNOTATE.out.vcf.join(VARIANT_CONSEQUENCES_ANNOTATE.out.tbi))
 }

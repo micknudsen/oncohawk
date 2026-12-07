@@ -5,6 +5,7 @@ import gzip
 import io
 import json
 import os
+import random
 from pathlib import Path
 import subprocess
 import tarfile
@@ -72,3 +73,22 @@ def prepare_analysis_knowledge(reference):
     if result.returncode:
         raise AssertionError(result.stdout)
     return output
+
+
+def sample_reads(directory, sample, variants):
+    """Simulate paired reads with one quarter of fragments carrying each supplied allele."""
+    generator = random.Random(20261121)
+    mates = [directory / f"{sample}_R{mate}.fastq.gz" for mate in (1, 2)]
+    with gzip.open(mates[0], "wt") as first, gzip.open(mates[1], "wt") as second:
+        for variant, (sequence, position, reference, alternate) in enumerate(variants):
+            assert sequence[position - 1:position - 1 + len(reference)] == reference
+            for number in range(600):
+                start = position - 1 - generator.randrange(310)
+                fragment = sequence[start:start + generator.randrange(240, 380)]
+                offset = position - 1 - start
+                if number % 4 == 0 and offset + len(reference) <= len(fragment):
+                    fragment = fragment[:offset] + alternate + fragment[offset + len(reference):]
+                for handle, mate, read in [(first, 1, fragment[:150]),
+                                           (second, 2, fragment[-150:].translate(str.maketrans("ACGTN", "TGCAN"))[::-1])]:
+                    handle.write(f"@{sample}_{variant}_{number}/{mate}\n{read}\n+\n{'I' * len(read)}\n")
+    return [sample, "L1", "FC1", "1", *map(str, mates)]

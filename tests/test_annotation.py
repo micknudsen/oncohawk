@@ -14,7 +14,7 @@ import tempfile
 import unittest
 
 from annotation_fixture import HGNC_ARGUMENTS, VEP_IMAGE
-from reporting_fixture import FIXTURE_CONTIG, prepare_analysis_knowledge, reporting_cache
+from reporting_fixture import FIXTURE_CONTIG, prepare_analysis_knowledge, reporting_cache, sample_reads
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -202,22 +202,9 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual(masked["HGVSc"], "NM_080605.4:c.4del")
 
     def sample_reads(self, sample, variants):
-        generator = random.Random(20261121)
-        mates = [self.directory / f"{sample}_R{mate}.fastq.gz" for mate in (1, 2)]
-        with gzip.open(mates[0], "wt") as first, gzip.open(mates[1], "wt") as second:
-            for variant, (contig, position, reference, alternate) in enumerate(variants):
-                sequence = self.sequence if contig == "chr1" else self.unsupported
-                self.assertEqual(sequence[position - 1:position - 1 + len(reference)], reference)
-                for number in range(600):
-                    start = position - 1 - generator.randrange(310)
-                    fragment = sequence[start:start + generator.randrange(240, 380)]
-                    offset = position - 1 - start
-                    if number % 4 == 0 and offset + len(reference) <= len(fragment):
-                        fragment = fragment[:offset] + alternate + fragment[offset + len(reference):]
-                    for handle, mate, read in [(first, 1, fragment[:150]),
-                                               (second, 2, fragment[-150:].translate(str.maketrans("ACGTN", "TGCAN"))[::-1])]:
-                        handle.write(f"@{sample}_{variant}_{number}/{mate}\n{read}\n+\n{'I' * len(read)}\n")
-        return [sample, "L1", "FC1", "1", *map(str, mates)]
+        variants = [(self.sequence if contig == "chr1" else self.unsupported, position, reference, alternate)
+                    for contig, position, reference, alternate in variants]
+        return sample_reads(self.directory, sample, variants)
 
     def sample_sheet(self, rows):
         sheet = self.directory / "samples.csv"

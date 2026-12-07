@@ -126,7 +126,9 @@ class AlignmentTests(unittest.TestCase):
                 expected.extend([f"samples/{sample}/variants", f"samples/{sample}/variants/{sample}.mutect2.vcf.gz",
                                  f"samples/{sample}/variants/{sample}.mutect2.vcf.gz.tbi",
                                  f"samples/{sample}/variants/{sample}.mutect2.vep.vcf.gz",
-                                 f"samples/{sample}/variants/{sample}.mutect2.vep.vcf.gz.tbi"])
+                                 f"samples/{sample}/variants/{sample}.mutect2.vep.vcf.gz.tbi",
+                                 f"samples/{sample}/reports", f"samples/{sample}/reports/{sample}.small-variants.json",
+                                 f"samples/{sample}/reports/{sample}.html"])
         self.assertEqual(sorted(str(path.relative_to(self.output)) for path in self.output.rglob("*")),
                          sorted(expected))
 
@@ -298,7 +300,8 @@ class AlignmentTests(unittest.TestCase):
         self.assertCountEqual(
             [task["name"].split(":")[-1].split(" (")[0] for task in trace],
             ["READS_TRIM", "READS_ALIGN", "SAMPLE_ALIGNMENTS_MERGE", "SAMPLE_DUPLICATES_MARK",
-             "SAMPLE_BAM_INDEX", "VARIANTS_CALL", "VARIANTS_FILTER", "VARIANT_CONSEQUENCES_ANNOTATE"],
+             "SAMPLE_BAM_INDEX", "VARIANTS_CALL", "VARIANTS_FILTER", "VARIANT_CONSEQUENCES_ANNOTATE",
+             "SMALL_VARIANTS_REPORT"],
         )
         for process in ["VARIANTS_CALL", "VARIANTS_FILTER"]:
             self.assertTrue(any(f":{process} (S1)" in task["name"] for task in trace))
@@ -919,6 +922,12 @@ class AlignmentTests(unittest.TestCase):
                 self.assertEqual(self.samtools("view", "/data/samples/S1/alignments/S1.bam", "chr1:1-6000"), "")
                 self.assertIn("\tSM:S1", self.samtools("view", "-H", "/data/samples/S1/alignments/S1.bam"))
                 self.assert_sample_tree(["S1"])
+                reports = self.output / "samples/S1/reports"
+                self.assertEqual(json.loads((reports / "S1.small-variants.json").read_text()),
+                                 {"schema_version": 1, "sample": "S1", "findings": [], "needs_review": []})
+                html = (reports / "S1.html").read_text()
+                self.assertIn("Findings: 0", html)
+                self.assertIn("Needs review: 0", html)
                 with gzip.open(self.output / "samples/S1/variants/S1.mutect2.vcf.gz", "rt") as handle:
                     lines = handle.read().splitlines()
                 self.assertEqual(next(line for line in lines if line.startswith("#CHROM")).split("\t")[9:], ["S1"])
