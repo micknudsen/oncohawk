@@ -26,6 +26,8 @@ FIXTURE_CONTIG = ">fixture\nACGTTGCAACGTACGT\n"
 
 def reporting_cache(directory, tp53_source="refseq"):
     """Use the genuine TP53 block by default or a tiny stand-in for alignment-only tests."""
+    if tp53_source not in {"refseq", "fixture", "absent"}:
+        raise ValueError(f"Unknown TP53 fixture source: {tp53_source}")
     targets = {symbol for group in EXPECTED_GROUPS.values() for symbol in group}
     transcripts = []
     with HGNC.open() as handle:
