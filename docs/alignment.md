@@ -172,6 +172,10 @@ For example, `--outdir /path/to/new-results` places S1's BAM at `/path/to/new-re
 
 Each sample has a version 1 JSON document with `schema_version`, `sample`, `findings`, and `needs_review`. A finding identifies one alternate allele by chromosome, one-based position, REF, and ALT. Its `evidence` array records the caller, original FILTER, tumor depth, reference and alternate read counts, and caller-reported allele fraction. Each matched gene carries its approved symbol, HGNC ID, versioned RefSeq consequences, and separate disease memberships. The HTML renders this JSON and can be copied and opened on its own. An empty callset produces both files with zero counts.
 
+The report assesses overlap separately for each ALT. An SNV uses the changed base, a deletion uses the deleted bases after removing VCF padding, and an insertion qualifies when either adjacent reference base lies in the reporting region. Multiple matching genes, transcripts, or disease memberships count as one finding for that allele. Alteration notes accompany their memberships as review context.
+
+For `ALT=C,G` and tumor `AD=80,15,5`, the G finding carries 80 reference reads, 5 alternate reads, and the second tumor AF value. Each gene lists the RefSeq consequences for that ALT. Missing measurements appear as `null` in JSON and `.` in HTML. PASS findings appear first, followed by eligible flagged findings with the caller’s original FILTER labels.
+
 Each BAM is coordinate-sorted, contains only that sample's records, preserves its read-group headers and read tags, and retains duplicate reads with duplicate flags set. The final index supports regional BAM queries.
 
 If adapter removal and length filtering leave no pairs for a sample, successful completion still produces a valid header-only BAM and its index. The read-group headers are retained, and regional queries return no records. Variant calling also produces a valid header-only VCF and tabix index for these no-call results. An empty row can also be combined with nonempty rows of the same sample. These empty results are distinct from a failed tool or invalid input.

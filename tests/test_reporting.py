@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import unittest
 
-from annotation_fixture import annotation_arguments
+from annotation_fixture import VEP_IMAGE, annotation_arguments
 from reporting_fixture import FIXTURE_CONTIG, reporting_cache, sample_reads, tp53_sequence
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -25,61 +25,90 @@ class OfflineDocument(HTMLParser):
         self.dependencies = []
         self.table_rows = []
         self.cell = None
+        self.heading = None
+        self.article_rows = None
+        self.finding_rows = {}
 
     def handle_starttag(self, tag, attrs):
         if tag in {"script", "link", "img", "iframe", "object", "embed", "base"}:
             self.dependencies.append(tag)
+        if tag == "h3":
+            self.heading = []
         if tag == "tr":
             self.table_rows.append([])
+            if self.article_rows is not None:
+                self.article_rows.append(self.table_rows[-1])
         if tag in {"th", "td"}:
             self.cell = []
 
     def handle_endtag(self, tag):
+        if tag == "h3":
+            self.article_rows = []
+            self.finding_rows["".join(self.heading)] = self.article_rows
+            self.heading = None
+        if tag == "article":
+            self.article_rows = None
         if tag in {"th", "td"}:
             self.table_rows[-1].append("".join(self.cell))
             self.cell = None
 
     def handle_data(self, data):
         self.text.append(data)
+        if self.heading is not None:
+            self.heading.append(data)
         if self.cell is not None:
             self.cell.append(data)
 
 
 class ReportingTests(unittest.TestCase):
-    def test_tp53_reads_to_json_and_offline_html(self):
+    @classmethod
+    def setUpClass(cls):
         root = PROJECT / ".local/tests"
         root.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="report-", dir=root) as temporary:
-            directory = Path(temporary)
-            self.check_report(directory)
-
-    def check_report(self, directory):
-        sequence = tp53_sequence().decode()
-        fasta = directory / "genomic.fa"
-        fasta.write_text(">chr17\n" + sequence + "\n" + FIXTURE_CONTIG)
-        bed = directory / "mask.bed"
+        temporary = tempfile.TemporaryDirectory(prefix="report-", dir=root)
+        cls.addClassCleanup(temporary.cleanup)
+        cls.root = Path(temporary.name)
+        cls.sequence = tp53_sequence().decode()
+        fasta = cls.root / "genomic.fa"
+        fasta.write_text(">chr17\n" + cls.sequence + "\n" + FIXTURE_CONTIG + ">assay\n" + "A" * 400 + "\n")
+        bed = cls.root / "mask.bed"
         bed.write_text("# Unmasked TP53 locus\n")
-        bundle = directory / "reference"
-        config = directory / "test.config"
+        cls.bundle = cls.root / "reference"
+        cls.knowledge = cls.root / "knowledge"
+        cls.config = cls.root / "test.config"
         # Let the Linux test runner remove the container-created work directories.
-        config.write_text("docker.fixOwnership = true\n")
+        cls.config.write_text("docker.fixOwnership = true\n")
+        cls.run_workflow(cls.root, "--workflow", "prepare_reference_bundle", "--outdir", cls.bundle,
+                         "--fasta", fasta, "--exclusions_bed", bed,
+                         *annotation_arguments(cls.root, fasta.read_bytes(), reporting_cache(cls.root)))
+        cls.run_workflow(cls.root, "--workflow", "prepare_knowledge_bundle", "--reference_bundle", cls.bundle,
+                         "--outdir", cls.knowledge)
 
-        def run(*arguments):
-            result = subprocess.run([os.environ.get("NEXTFLOW", "nextflow"), "-c", str(config), "run", str(PROJECT),
-                                     "-profile", "docker,test", *map(str, arguments)], cwd=directory,
-                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            self.assertEqual(result.returncode, 0, result.stdout)
+    @classmethod
+    def run_workflow(cls, directory, *arguments, config=None):
+        result = subprocess.run([os.environ.get("NEXTFLOW", "nextflow"), "-c", str(config or cls.config),
+                                 "run", str(PROJECT), "-profile", "docker,test", *map(str, arguments)],
+                                cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if result.returncode:
+            raise AssertionError(result.stdout)
 
-        run("--workflow", "prepare_reference_bundle", "--outdir", bundle, "--fasta", fasta, "--exclusions_bed", bed,
-            *annotation_arguments(directory, fasta.read_bytes(), reporting_cache(directory)))
-        knowledge = directory / "knowledge"
-        run("--workflow", "prepare_knowledge_bundle", "--reference_bundle", bundle, "--outdir", knowledge)
-        sheet = directory / "samples.csv"
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(dir=self.root))
+
+    def sample_sheet(self, *samples):
+        sheet = self.directory / "samples.csv"
         with sheet.open("w", newline="") as handle:
             writer = csv.writer(handle)
             writer.writerow(["sample", "library", "flowcell", "lane", "fastq_1", "fastq_2"])
-            writer.writerow(sample_reads(directory, "Case1", [(sequence, 7675088, "C", "T")]))
-        run("--input", sheet, "--reference_bundle", bundle, "--knowledge_bundle", knowledge)
+            for sample in samples:
+                writer.writerow(sample_reads(self.directory, sample, [(self.sequence, 7675088, "C", "T")]))
+        return sheet
+
+    def test_tp53_reads_to_json_and_offline_html(self):
+        directory = self.directory
+        sheet = self.sample_sheet("Case1")
+        self.run_workflow(directory, "--input", sheet, "--reference_bundle", self.bundle,
+                          "--knowledge_bundle", self.knowledge)
         sample = directory / "results/samples/Case1"
         with gzip.open(sample / "variants/Case1.mutect2.vcf.gz", "rt") as handle:
             call, = [line.rstrip().split("\t") for line in handle if not line.startswith("#")]
@@ -114,8 +143,7 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(document.table_rows[document.table_rows.index(headers) + 1],
                          [str(evidence[key]) for key in ("caller", "filter", "dp", "ref_ad", "alt_ad", "af")])
         for membership in expected:
-            self.assertIn([membership[key] for key in ("disease", "source_group", "citation", "note")],
-                          document.table_rows)
+            self.assertIn([membership[key] for key in ("disease", "source_group", "citation", "note")], article)
         self.assertIn([select["transcript"], "missense_variant", select["hgvsc"], select["hgvsp"], select["mane"]],
                       document.table_rows)
         visible = " ".join(document.text)
@@ -127,7 +155,7 @@ class ReportingTests(unittest.TestCase):
 
         # A reviewed note can contain literal quotation marks in the prepared TSV.
         quoted = directory / "quoted-knowledge"
-        shutil.copytree(knowledge, quoted)
+        shutil.copytree(self.knowledge, quoted)
         table = quoted / "genes.tsv"
         note = expected[0]["note"]
         table.write_text(table.read_text().replace(note, f'"{note}"'))
@@ -135,8 +163,8 @@ class ReportingTests(unittest.TestCase):
         metadata = json.loads(manifest.read_text())
         metadata["genes_sha256"] = hashlib.sha256(table.read_bytes()).hexdigest()
         manifest.write_text(json.dumps(metadata))
-        run("-resume", "--input", sheet, "--reference_bundle", bundle, "--knowledge_bundle", quoted,
-            "--verify_bundle_checksums", "--outdir", "quoted-results")
+        self.run_workflow(directory, "-resume", "--input", sheet, "--reference_bundle", self.bundle,
+                          "--knowledge_bundle", quoted, "--verify_bundle_checksums", "--outdir", "quoted-results")
         reports = directory / "quoted-results/samples/Case1/reports"
         reviewed = json.loads((reports / "Case1.small-variants.json").read_text())
         self.assertEqual(reviewed["findings"][0]["genes"][0]["memberships"][0]["note"], f'"{note}"')
@@ -144,3 +172,92 @@ class ReportingTests(unittest.TestCase):
         document.feed((reports / "Case1.html").read_text())
         self.assertIn([expected[0][key] for key in ("disease", "source_group", "citation")] + [f'"{note}"'],
                       document.table_rows)
+
+    def test_confirmed_alleles_evidence_and_region_boundaries(self):
+        directory = self.directory
+        samples = ["Alleles", "Filters"]
+        sheet = self.sample_sheet(*samples)
+        # Controlled external VEP outputs let the report see exact caller measurements
+        # and boundary representations. The reads-to-report case uses native VEP output.
+        fixtures = directory / "annotated"
+        shutil.copytree(PROJECT / "tests/data/reporting", fixtures)
+        subprocess.run(["docker", "run", "--rm", "--network=none", "--platform=linux/amd64",
+                        "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{fixtures}:/fixtures", "-w", "/fixtures",
+                        VEP_IMAGE, "sh", "-ec",
+                        'for vcf in *.vcf; do bgzip -c "$vcf" > "$vcf.gz"; tabix -p vcf "$vcf.gz"; done'],
+                       check=True)
+        config = directory / "replay.config"
+        config.write_text(self.config.read_text() + """
+process {
+    withName: VARIANT_CONSEQUENCES_ANNOTATE {
+        scratch = false
+        afterScript = {
+            "cp '${launchDir}/annotated/${meta.sample}.vcf.gz' '${meta.sample}.mutect2.vep.vcf.gz' && " +
+            "cp '${launchDir}/annotated/${meta.sample}.vcf.gz.tbi' '${meta.sample}.mutect2.vep.vcf.gz.tbi'"
+        }
+    }
+}
+""")
+        knowledge = directory / "knowledge"
+        shutil.copytree(self.knowledge, knowledge)
+        bed = knowledge / "reporting_regions.bed"
+        with bed.open("a") as handle:
+            handle.write("assay\t99\t200\tHGNC:3765\n"
+                         "assay\t249\t250\tHGNC:11998\nassay\t249\t250\tHGNC:7132\n"
+                         "assay\t299\t350\tHGNC:11998\n")
+        manifest = knowledge / "bundle.json"
+        metadata = json.loads(manifest.read_text())
+        metadata["reporting_regions_sha256"] = hashlib.sha256(bed.read_bytes()).hexdigest()
+        manifest.write_text(json.dumps(metadata))
+        self.run_workflow(directory, "--input", sheet, "--reference_bundle", self.bundle,
+                          "--knowledge_bundle", knowledge, "--verify_bundle_checksums", config=config)
+
+        def outputs(sample):
+            reports = directory / "results/samples" / sample / "reports"
+            document = OfflineDocument()
+            document.feed((reports / f"{sample}.html").read_text())
+            report = json.loads((reports / f"{sample}.small-variants.json").read_text())
+            self.assertEqual(report["needs_review"], [])
+            return report["findings"], document
+
+        findings, document = outputs("Filters")
+        self.assertEqual([(f["pos"], f["alt"], f["evidence"][0]["filter"]) for f in findings],
+                         [(320, "G", "PASS"), (310, "C", "weak_evidence")])
+        self.assertEqual(findings[1]["evidence"][0], {"caller": "Mutect2", "filter": "weak_evidence",
+                         "dp": None, "ref_ad": None, "alt_ad": None, "af": None})
+        visible = " ".join(document.text)
+        self.assertIn("Findings: 2 · Needs review: 0", visible)
+        self.assertLess(visible.index("assay:320 A>G"), visible.index("assay:310 A>C"))
+        self.assertIn(["Mutect2", "weak_evidence", ".", ".", ".", "."], document.finding_rows["assay:310 A>C"])
+        self.assertIn(["Mutect2", "PASS", "75", "60", "15", "0.21"], document.finding_rows["assay:320 A>G"])
+
+        findings, document = outputs("Alleles")
+        expected_loci = [(97, "AAAAA", "A"), (99, "A", "AC"), (100, "A", "G"),
+                         (200, "AA", "ATA"), (200, "A", "C"), (250, "A", "C"), (250, "A", "G")]
+        self.assertCountEqual([(f["pos"], f["ref"], f["alt"]) for f in findings], expected_loci)
+        self.assertIn("Findings: 7 · Needs review: 0", " ".join(document.text))
+        self.assertCountEqual(document.finding_rows,
+                              [f"assay:{pos} {ref}>{alt}" for pos, ref, alt in expected_loci])
+        multi = {f["alt"]: f for f in findings if f["pos"] == 250}
+        for alt, reads, fraction, term in [("C", 15, 0.14, "synonymous_variant"),
+                                           ("G", 5, 0.047, "missense_variant")]:
+            finding = multi[alt]
+            self.assertEqual(finding["evidence"], [{"caller": "Mutect2", "filter": "strand_bias;weak_evidence",
+                             "dp": 107, "ref_ad": 80, "alt_ad": reads, "af": fraction}])
+            article = document.finding_rows[f"assay:250 A>{alt}"]
+            self.assertIn(["Mutect2", "strand_bias;weak_evidence", "107", "80", str(reads), str(fraction)], article)
+            self.assertCountEqual([row for row in article if row[0].startswith("NM_")],
+                                  [["NM_900003.2", term, ".", ".", "MANE Select"],
+                                   ["NM_900002.1", term, ".", ".", "."], ["NM_900004.1", term, ".", ".", "."]])
+            genes = {gene["symbol"]: gene for gene in finding["genes"]}
+            self.assertCountEqual([g["symbol"] for g in finding["genes"]], ["TP53", "KMT2A"])
+            self.assertEqual([t["transcript"] for t in genes["TP53"]["consequences"]],
+                             ["NM_900003.2", "NM_900002.1"])
+            self.assertEqual([t["transcript"] for t in genes["KMT2A"]["consequences"]], ["NM_900004.1"])
+            for gene in genes.values():
+                for consequence in gene["consequences"]:
+                    self.assertEqual(consequence["terms"], [term])
+            self.assertCountEqual([m["disease"] for m in genes["TP53"]["memberships"]], ["AML", "MDS"])
+            membership, = genes["KMT2A"]["memberships"]
+            self.assertIn("Establishing this lesion requires evidence of the duplication itself.", membership["note"])
+            self.assertIn([membership[key] for key in ("disease", "source_group", "citation", "note")], article)

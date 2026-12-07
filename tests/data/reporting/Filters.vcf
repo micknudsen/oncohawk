@@ -1,0 +1,13 @@
+##fileformat=VCFv4.2
+##source=OncohawkSyntheticReportFixture
+##contig=<ID=assay,length=400>
+##FILTER=<ID=weak_evidence,Description="Synthetic filter">
+##FILTER=<ID=strand_bias,Description="Synthetic filter">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Tumor depth">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">
+##FORMAT=<ID=AF,Number=A,Type=Float,Description="Allele fractions">
+##INFO=<ID=CSQ,Number=.,Type=String,Description="Synthetic consequences. Format: Allele|Consequence|Gene|Feature|HGNC_ID|HGVSc|HGVSp|MANE_SELECT|MANE_PLUS_CLINICAL|ALLELE_NUM">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	Filters
+assay	310	.	A	C	.	weak_evidence	CSQ=C|missense_variant|7157|NM_900002.1||||||1	GT:DP:AD:AF	0/1:.:.,.:.
+assay	320	.	A	G	.	PASS	CSQ=G|missense_variant|7157|NM_900002.1||||||1	GT:DP:AD:AF	0/1:75:60,15:0.21
