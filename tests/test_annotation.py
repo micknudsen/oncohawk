@@ -188,7 +188,8 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual(unmasked["HGVSp"], "NP_542172.2:p.Lys2SerfsTer13")
         shutil.copyfile(self.bundle / "annotation/reference.fa", self.directory / "masked.fa")
         shutil.copyfile(self.bundle / "annotation/reference.fa.fai", self.directory / "masked.fa.fai")
-        _, _, offset, line_bases, line_width = (self.directory / "masked.fa.fai").read_text().split()
+        index = (self.directory / "masked.fa.fai").read_text().splitlines()
+        _, _, offset, line_bases, line_width = next(line.split("\t") for line in index if line.startswith("1\t"))
         offset, line_bases, line_width = map(int, (offset, line_bases, line_width))
         with (self.directory / "masked.fa").open("r+b") as handle:
             position = 1232283 - 1
