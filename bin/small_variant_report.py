@@ -16,7 +16,7 @@ def read_knowledge(table, bed, mapping):
     regions = defaultdict(list)
     candidates = defaultdict(set)
     with open(table, newline="", encoding="utf-8") as handle:
-        for row in csv.DictReader(handle, delimiter="\t"):
+        for row in csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE):
             hgnc = row.pop("hgnc_id")
             symbol = row.pop("symbol")
             gene = genes.setdefault(hgnc, {"hgnc_id": hgnc, "symbol": symbol, "memberships": []})

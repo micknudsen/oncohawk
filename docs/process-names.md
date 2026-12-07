@@ -37,7 +37,7 @@ Workflow imports alias the underlying modules. The nf-core module files and thei
 | `GATK4_FILTERMUTECTCALLS` | `VARIANTS_FILTER` | GATK FilterMutectCalls |
 | `ENSEMBLVEP_VEP` | `VARIANT_CONSEQUENCES_ANNOTATE` | Ensembl VEP |
 
-The local `SMALL_VARIANTS_REPORT` process matches annotated alleles with the prepared knowledge bundle and publishes the per-sample JSON and HTML.
+The local `SMALL_VARIANTS_REPORT` process matches annotated alleles with the prepared knowledge bundle and emits the per-sample JSON and HTML. The root workflow publishes both in the sample’s `reports/` directory.
 
 ## Updating existing configurations and runs
 

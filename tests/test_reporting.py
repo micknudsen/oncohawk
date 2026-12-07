@@ -2,6 +2,7 @@
 
 import csv
 import gzip
+import hashlib
 from html.parser import HTMLParser
 import json
 import os
@@ -22,13 +23,26 @@ class OfflineDocument(HTMLParser):
         super().__init__()
         self.text = []
         self.dependencies = []
+        self.table_rows = []
+        self.cell = None
 
     def handle_starttag(self, tag, attrs):
         if tag in {"script", "link", "img", "iframe", "object", "embed", "base"}:
             self.dependencies.append(tag)
+        if tag == "tr":
+            self.table_rows.append([])
+        if tag in {"th", "td"}:
+            self.cell = []
+
+    def handle_endtag(self, tag):
+        if tag in {"th", "td"}:
+            self.table_rows[-1].append("".join(self.cell))
+            self.cell = None
 
     def handle_data(self, data):
         self.text.append(data)
+        if self.cell is not None:
+            self.cell.append(data)
 
 
 class ReportingTests(unittest.TestCase):
@@ -46,11 +60,13 @@ class ReportingTests(unittest.TestCase):
         bed = directory / "mask.bed"
         bed.write_text("# Unmasked TP53 locus\n")
         bundle = directory / "reference"
+
         def run(*arguments):
             result = subprocess.run([os.environ.get("NEXTFLOW", "nextflow"), "run", str(PROJECT),
                                      "-profile", "docker,test", *map(str, arguments)], cwd=directory,
                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             self.assertEqual(result.returncode, 0, result.stdout)
+
         run("--workflow", "prepare_reference_bundle", "--outdir", bundle, "--fasta", fasta, "--exclusions_bed", bed,
             *annotation_arguments(directory, fasta.read_bytes(), reporting_cache(directory)))
         knowledge = prepare_analysis_knowledge(bundle)
@@ -90,9 +106,37 @@ class ReportingTests(unittest.TestCase):
         document = OfflineDocument()
         document.feed(Path(standalone).read_text())
         self.assertEqual(document.dependencies, [])
+        headers = ["Caller", "FILTER", "DP", "Ref AD", "Alt AD", "AF"]
+        self.assertEqual(document.table_rows[document.table_rows.index(headers) + 1],
+                         [str(evidence[key]) for key in ("caller", "filter", "dp", "ref_ad", "alt_ad", "af")])
+        for membership in expected:
+            self.assertIn([membership[key] for key in ("disease", "source_group", "citation", "note")],
+                          document.table_rows)
+        self.assertIn([select["transcript"], "missense_variant", select["hgvsc"], select["hgvsp"], select["mane"]],
+                      document.table_rows)
         visible = " ".join(document.text)
         for value in ["Case1", "Findings: 1", "Needs review: 0", "Small-variant findings", "Needs review",
                       "chr17:7675088", "C>T", "TP53", "HGNC:11998", *map(str, evidence.values()),
                       *select["terms"], select["mane"], select["hgvsc"], select["hgvsp"],
                       *(value for membership in expected for value in membership.values())]:
             self.assertIn(value, visible)
+
+        # A reviewed note can contain literal quotation marks in the prepared TSV.
+        quoted = directory / "quoted-knowledge"
+        shutil.copytree(knowledge, quoted)
+        table = quoted / "genes.tsv"
+        note = expected[0]["note"]
+        table.write_text(table.read_text().replace(note, f'"{note}"'))
+        manifest = quoted / "bundle.json"
+        metadata = json.loads(manifest.read_text())
+        metadata["genes_sha256"] = hashlib.sha256(table.read_bytes()).hexdigest()
+        manifest.write_text(json.dumps(metadata))
+        run("-resume", "--input", sheet, "--reference_bundle", bundle, "--knowledge_bundle", quoted,
+            "--verify_bundle_checksums", "--outdir", "quoted-results")
+        reports = directory / "quoted-results/samples/Case1/reports"
+        reviewed = json.loads((reports / "Case1.small-variants.json").read_text())
+        self.assertEqual(reviewed["findings"][0]["genes"][0]["memberships"][0]["note"], f'"{note}"')
+        document = OfflineDocument()
+        document.feed((reports / "Case1.html").read_text())
+        self.assertIn([expected[0][key] for key in ("disease", "source_group", "citation")] + [f'"{note}"'],
+                      document.table_rows)
