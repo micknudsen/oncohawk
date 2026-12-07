@@ -60,7 +60,7 @@ nextflow run . --workflow prepare_reference_bundle -profile docker,test \
   --outdir /path/to/new-bundle
 ```
 
-Prepare the version 1 knowledge bundle for adult AML and MDS review. For an offline
+Prepare the version 2 knowledge bundle for adult AML and MDS review. For an offline
 run, have the pinned runtime and container image available locally. Use a fresh
 output directory and the reference bundle from the preceding step. By default,
 preparation checks the reference manifest, required paths, and file inventory.
@@ -72,14 +72,23 @@ Both modes record the SHA-256 of the supplied reference manifest in the knowledg
 NXF_OFFLINE=true nextflow run . --workflow prepare_knowledge_bundle -profile docker \
   --reference_bundle /path/to/new-bundle --outdir knowledge
 less -S knowledge/genes.tsv
+less -S knowledge/reporting_regions.bed
 python3 -m json.tool knowledge/bundle.json
-shasum -a 256 knowledge/genes.tsv /path/to/new-bundle/bundle.json
+shasum -a 256 knowledge/genes.tsv knowledge/reporting_regions.bed /path/to/new-bundle/bundle.json
 ```
 
-Compare the two hashes, in order, with `genes_sha256` and `reference_manifest_sha256`
-in the knowledge manifest. The first covers the published bytes of the reviewed
-[gene table](assets/knowledge/genes.tsv). The second identifies the exact reference
-manifest across directory moves. Each table row gives a disease, approved symbol,
+Compare the hashes, in order, with `genes_sha256`, `reporting_regions_sha256`, and
+`reference_manifest_sha256` in the knowledge manifest. The last digest identifies
+the exact reference manifest across directory moves.
+
+The BED4 file gives the alignment contig, zero-based start, exclusive end, and
+HGNC ID. Preparation uses the reference bundle's RefSeq cache, contig aliases,
+and offline NCBI Gene ID to HGNC mapping. For each of the 40 targets it takes
+the union of full known NM_/NR_ transcript spans, including introns and UTRs,
+with zero flanking bases. Disjoint spans get separate rows. Overlapping genes
+retain their own labels. Preparation fails if any target lacks usable coordinates.
+
+Each reviewed [gene table](assets/knowledge/genes.tsv) row gives a disease, approved symbol,
 HGNC ID, source group, citation, and alteration note. An em dash indicates that
 the row has no additional note. The two ELN 2022 Table 4 groups contribute 16
 diagnostic/actionable and 20 additional AML genes. The 31 MDS genes follow IPSS-M,

@@ -13,12 +13,11 @@ import subprocess
 import tempfile
 import unittest
 
-from annotation_fixture import HGNC_ARGUMENTS
+from annotation_fixture import HGNC_ARGUMENTS, VEP_IMAGE
 
 
 PROJECT = Path(__file__).resolve().parents[1]
 DATA = PROJECT / "tests/data/vep116"
-IMAGE = "community.wave.seqera.io/library/ensembl-vep_perl-math-cdf_htslib_gzip_tar:43f77a48cc79bf38"
 HTSLIB = "community.wave.seqera.io/library/htslib_samtools:1.25--704fb80d75745bd4"
 
 
@@ -86,14 +85,14 @@ class AnnotationTests(unittest.TestCase):
         """Run controlled records with the exact exported pipeline flags and prepared resources."""
         shutil.copyfile(self.bundle / "annotation/chr_synonyms.txt", self.directory / "chr_synonyms.txt")
         result = self.docker(
-            IMAGE, "vep", "--input_file", source, "--output_file", f"{name}.vcf.gz",
+            VEP_IMAGE, "vep", "--input_file", source, "--output_file", f"{name}.vcf.gz",
             *(self.options if options is None else options), "--compress_output", "bgzip",
             "--fasta", fasta, "--assembly", "GRCh38", "--species", "homo_sapiens",
             "--cache", "--cache_version", "116", "--dir_cache", "/bundle/annotation/cache", "--fork", "1")
         (self.directory / f"{name}.log").write_text(result.stdout)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertFalse((self.directory / "STDERR").exists(), "Native diagnostics must remain in task logs")
-        result_index = self.docker(IMAGE, "tabix", f"{name}.vcf.gz")
+        result_index = self.docker(VEP_IMAGE, "tabix", f"{name}.vcf.gz")
         self.assertEqual(result_index.returncode, 0, result_index.stdout)
         return vcf(self.directory / f"{name}.vcf.gz"), result.stdout
 

@@ -38,5 +38,23 @@
     "refseq-cache.tar.gz": "1e2fa84ba88eb9b76ea46372ae05d65c555c6859c2574cd991330311b01664ec"
   },
   "qualification": "Real Docker VEP116.3 passed; complete production archive SHA256 computed; all four fixture cache members match full sequential archive extraction byte-for-byte",
-  "cache_size_bytes": 26409563680
+  "cache_size_bytes": 26409563680,
+  "tp53_fixture": {
+    "source_cache_member": "homo_sapiens_refseq/116_GRCh38/17/7000001-8000000.gz",
+    "source_cache_member_sha256": "de956742443c112142f91f75aa3b29fffa2e7a60e6b98097e3deecf4f7d80f71",
+    "source_cache_member_bytes": 6503511,
+    "selection": "NCBI Gene ID 7157, all 26 NM_/NR_ transcripts in original order",
+    "genomic_bases_source": "primary_fasta_url",
+    "genomic_bases_interval": "17:7660001-7690000 (1-based inclusive)",
+    "genomic_bases_uncompressed_sha256": "16c1a08d7e4ee1253c7cf36803e7eff9448944ff31f4883791c07090592ff19b",
+    "independent_span_check": {
+      "url": "https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/ncbiRefSeqCurated.txt.gz",
+      "retrieved": "2026-12-07",
+      "sha256": "67090326b606658bdabdfe5f8dcb97b7943ac802c7945399522be7174ec021ca"
+    },
+    "sha256": {
+      "tp53/7000001-8000000.gz": "0b82754ba393af9d23a173b1d8562bc32956cc0341358d8b3ca7eeac126fec15",
+      "tp53/genomic-sequence.txt.gz": "3d47b58cb30de8aafad72d512159ffa1c2371c702158fc073558c3174aa9ef94"
+    }
+  }
 }
