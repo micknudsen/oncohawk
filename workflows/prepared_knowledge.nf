@@ -1,6 +1,6 @@
 include { readBundleManifest; sha256 } from './bundle_files'
 
-def validatePreparedKnowledge(value, reference_manifest, verify_checksums) {
+def preparedKnowledge(value, reference_manifest, verify_checksums) {
     def root = file(value, checkIfExists: true)
     def bundle = readBundleManifest(root.resolve('bundle.json'), 'Knowledge')
     if (!(bundle instanceof Map) || bundle.bundle_format != 'oncohawk_knowledge_bundle' || bundle.bundle_format_version != 2)
@@ -19,4 +19,5 @@ def validatePreparedKnowledge(value, reference_manifest, verify_checksums) {
     }
     if (verify_checksums && sha256(reference_manifest) != bundle.reference_manifest_sha256)
         error('Knowledge-bundle reference pairing mismatch: reference bundle.json differs from the manifest used for knowledge preparation')
+    return [genes: root.resolve('genes.tsv'), regions: root.resolve('reporting_regions.bed')]
 }

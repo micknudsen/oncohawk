@@ -12,13 +12,13 @@ Run the compact acceptance tests from the checkout:
 python3 -m unittest discover -s tests -v
 ```
 
-These tests run real reference preparation, knowledge preparation, alignment, variant calling/filtering, offline annotation, and their composition with Docker through the public workflow interfaces. The `docker,test` profiles limit execution to compact fixtures; full-human-reference runs belong on the production cluster.
+These tests run real reference preparation, knowledge preparation, alignment, variant calling/filtering, offline annotation, per-sample reporting, and their composition with Docker through the public workflow interfaces. The `docker,test` profiles limit execution to compact fixtures; full-human-reference runs belong on the production cluster.
 
 Launch the repository root with `nextflow run .`. Each invocation selects one workflow:
 
 | Selection | Behavior | Default output directory |
 | --- | --- | --- |
-| Omit `--workflow`, or use `--workflow oncohawk` | Align the sample sheet, call/filter small variants, and annotate using the prepared reference bundle. Requires its paired knowledge bundle. | `results` |
+| Omit `--workflow`, or use `--workflow oncohawk` | Align reads, call and annotate small variants, and report findings using the prepared reference and knowledge bundles. | `results` |
 | `--workflow prepare_reference_bundle` | Prepare a reusable reference bundle explicitly. | `reference` |
 | `--workflow prepare_knowledge_bundle` | Prepare the AML/MDS knowledge bundle from the shipped table and a local reference bundle. | `knowledge` |
 
@@ -43,7 +43,7 @@ download, checksum, and source-identity parameters](docs/reference-bundle.md#inp
 
 Root `main.nf` owns selection and publication; implementations live in `workflows/`. Root `nextflow.config` loads shared and selected-workflow settings from `conf/`, preserving process-selector isolation. Modules remain shared. The former `pipelines/reference` and `pipelines/alignment` entrypoints are removed.
 
-Analysis publishes `<sample>.bam` and `<sample>.bam.bai` under `results/samples/<sample>/alignments/`. An `--outdir` override replaces only `results`, retaining that sample layout and the filenames. Native trace, execution report, timeline, and DAG diagnostics remain opt-in and, when enabled, go under `<outdir>/execution/`. Analysis also publishes `<sample>.mutect2.vcf.gz` and `<sample>.mutect2.vcf.gz.tbi` under `results/samples/<sample>/variants/`. It also publishes `<sample>.mutect2.vep.vcf.gz` and its `.tbi` in the same variants directory. An ordinary invocation creates no diagnostics or empty execution/report directories. PASS records are tumor-only candidates, not confirmed somatic variants. See [execution diagnostics](docs/alignment.md#execution-diagnostics) for commands and output protection.
+Analysis publishes `<sample>.bam` and `<sample>.bam.bai` under `results/samples/<sample>/alignments/`. An `--outdir` override replaces only `results`, retaining that sample layout and the filenames. Native trace, execution report, timeline, and DAG diagnostics remain opt-in and, when enabled, go under `<outdir>/execution/`. Analysis also publishes `<sample>.mutect2.vcf.gz` and `<sample>.mutect2.vcf.gz.tbi` under `results/samples/<sample>/variants/`. It also publishes `<sample>.mutect2.vep.vcf.gz` and its `.tbi` in the same variants directory. Each sample’s `reports/` directory contains `<sample>.small-variants.json` and `<sample>.html`. Copy the HTML alone to read the report offline. PASS records are tumor-only candidates, not confirmed somatic variants. See [execution diagnostics](docs/alignment.md#execution-diagnostics) for commands and output protection.
 
 Reference URLs use a persistent, integrity-checked download store, defaulting to `downloads` in the launch directory. Set `--downloads_dir /persistent/path` to share it across runs independently of Nextflow work directories and `-resume`. See [persistent downloads](docs/reference-bundle.md#persistent-downloads) for integrity, concurrency, and cluster setup.
 

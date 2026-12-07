@@ -137,7 +137,7 @@ Consequences describe sequence effects. They do not establish somatic origin, pa
 
 The default output root is `results`; use `--outdir` to choose a different fresh destination. Relative overrides resolve from the launch directory. Quote paths containing spaces. Each sample's BAM and index are grouped under `samples/<sample>/alignments/`, retaining the sample ID in both filenames. An override changes only the root; it does not change the sample hierarchy. Existing output roots, including empty directories, are rejected before processing, preserving previous results.
 
-For the two samples in the example, successful completion publishes one BAM/index, the original VCF/index, and the annotated VCF/index per sample:
+For the two samples in the example, successful completion publishes one BAM/index, the original VCF/index, the annotated VCF/index, and both report files per sample.
 
 ```text
 results/
@@ -146,6 +146,9 @@ results/
     │   ├── alignments/
     │   │   ├── S1.bam
     │   │   └── S1.bam.bai
+    │   ├── reports/
+    │   │   ├── S1.small-variants.json
+    │   │   └── S1.html
     │   └── variants/
     │       ├── S1.mutect2.vcf.gz
     │       ├── S1.mutect2.vcf.gz.tbi
@@ -155,6 +158,9 @@ results/
         ├── alignments/
         │   ├── S2.bam
         │   └── S2.bam.bai
+        ├── reports/
+        │   ├── S2.small-variants.json
+        │   └── S2.html
         └── variants/
             ├── S2.mutect2.vcf.gz
             ├── S2.mutect2.vcf.gz.tbi
@@ -163,6 +169,8 @@ results/
 ```
 
 For example, `--outdir /path/to/new-results` places S1's BAM at `/path/to/new-results/samples/S1/alignments/S1.bam`. No flat duplicate BAMs or empty report directories are published. With diagnostics disabled, the tree above contains the entire published analysis output; there is no `execution` directory.
+
+Each sample has a version 1 JSON document with `schema_version`, `sample`, `findings`, and `needs_review`. A finding identifies one alternate allele by chromosome, one-based position, REF, and ALT. Its `evidence` array records the caller, original FILTER, tumor depth, reference and alternate read counts, and caller-reported allele fraction. Each matched gene carries its approved symbol, HGNC ID, versioned RefSeq consequences, and separate disease memberships. The HTML renders this JSON and can be copied and opened on its own. An empty callset produces both files with zero counts.
 
 Each BAM is coordinate-sorted, contains only that sample's records, preserves its read-group headers and read tags, and retains duplicate reads with duplicate flags set. The final index supports regional BAM queries.
 
