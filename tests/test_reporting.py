@@ -13,7 +13,7 @@ import tempfile
 import unittest
 
 from annotation_fixture import annotation_arguments
-from reporting_fixture import FIXTURE_CONTIG, prepare_analysis_knowledge, reporting_cache, sample_reads, tp53_sequence
+from reporting_fixture import FIXTURE_CONTIG, reporting_cache, sample_reads, tp53_sequence
 
 PROJECT = Path(__file__).resolve().parents[1]
 
@@ -60,16 +60,20 @@ class ReportingTests(unittest.TestCase):
         bed = directory / "mask.bed"
         bed.write_text("# Unmasked TP53 locus\n")
         bundle = directory / "reference"
+        config = directory / "test.config"
+        # Let the Linux test runner remove the container-created work directories.
+        config.write_text("docker.fixOwnership = true\n")
 
         def run(*arguments):
-            result = subprocess.run([os.environ.get("NEXTFLOW", "nextflow"), "run", str(PROJECT),
+            result = subprocess.run([os.environ.get("NEXTFLOW", "nextflow"), "-c", str(config), "run", str(PROJECT),
                                      "-profile", "docker,test", *map(str, arguments)], cwd=directory,
                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             self.assertEqual(result.returncode, 0, result.stdout)
 
         run("--workflow", "prepare_reference_bundle", "--outdir", bundle, "--fasta", fasta, "--exclusions_bed", bed,
             *annotation_arguments(directory, fasta.read_bytes(), reporting_cache(directory)))
-        knowledge = prepare_analysis_knowledge(bundle)
+        knowledge = directory / "knowledge"
+        run("--workflow", "prepare_knowledge_bundle", "--reference_bundle", bundle, "--outdir", knowledge)
         sheet = directory / "samples.csv"
         with sheet.open("w", newline="") as handle:
             writer = csv.writer(handle)
