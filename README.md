@@ -18,11 +18,11 @@ Launch the repository root with `nextflow run .`. Each invocation selects one wo
 
 | Selection | Behavior | Default output directory |
 | --- | --- | --- |
-| Omit `--workflow`, or use `--workflow oncohawk` | Align the sample sheet, call/filter small variants, and annotate against an existing reference bundle. | `results` |
+| Omit `--workflow`, or use `--workflow oncohawk` | Align the sample sheet, call/filter small variants, and annotate using the prepared reference bundle. Requires its paired knowledge bundle. | `results` |
 | `--workflow prepare_reference_bundle` | Prepare a reusable reference bundle explicitly. | `reference` |
 | `--workflow prepare_knowledge_bundle` | Prepare the AML/MDS knowledge bundle from the shipped table and a local reference bundle. | `knowledge` |
 
-Unknown workflow names fail before tasks start. Analysis requires no knowledge bundle and does not prepare missing bundles automatically. Override the selected output root with `--outdir`; relative paths resolve from the launch directory. To launch elsewhere, replace `.` with the checkout path.
+Unknown workflow names fail before tasks start. Prepare both bundles before launching analysis. Override the selected output root with `--outdir`; relative paths resolve from the launch directory. To launch elsewhere, replace `.` with the checkout path.
 
 Pipeline parameter names are strict: unsupported names fail together before input
 processing or task submission. This applies to command-line arguments,
@@ -37,8 +37,8 @@ and a single dash for native Nextflow options: **`-profile slurm`**, not
 flags retain their normal behavior.
 
 All three workflows accept `workflow` and `outdir`. Analysis and knowledge preparation
-both accept `reference_bundle` and `verify_bundle_checksums`. Analysis also accepts
-`input`. Reference preparation accepts the [reference input,
+both accept `reference_bundle` and `verify_bundle_checksums`. Analysis also requires
+`input` and `knowledge_bundle`. Reference preparation accepts the [reference input,
 download, checksum, and source-identity parameters](docs/reference-bundle.md#inputs-and-masking).
 
 Root `main.nf` owns selection and publication; implementations live in `workflows/`. Root `nextflow.config` loads shared and selected-workflow settings from `conf/`, preserving process-selector isolation. Modules remain shared. The former `pipelines/reference` and `pipelines/alignment` entrypoints are removed.
@@ -97,12 +97,13 @@ genes have a row for each disease. The rows support expert review of SNVs and sh
 indels during initial diagnostic workup. For example, establishing the MDS
 KMT2A-PTD finding requires evidence of a partial tandem duplication.
 
-Analyze small paired-end fixtures against the reference bundle:
+Analyze small paired-end fixtures using both prepared bundles. Add `--verify_bundle_checksums` to verify their artifacts and exact reference pairing before processing samples.
 
 ```bash
 nextflow run . -profile docker,test \
   --input /path/to/samples.csv \
   --reference_bundle /path/to/new-bundle \
+  --knowledge_bundle knowledge \
   --outdir /path/to/new-results
 ```
 

@@ -17,13 +17,22 @@ class WorkflowDispatchTests(unittest.TestCase):
             os.environ.get("NEXTFLOW", "nextflow"), *config, "run", str(PROJECT), *arguments,
         ], cwd=directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
+    def test_analysis_requires_both_bundle_arguments_before_processing_samples(self):
+        for supplied in ("reference_bundle", "knowledge_bundle"):
+            with self.subTest(supplied=supplied), tempfile.TemporaryDirectory() as directory:
+                result = self.run_workflow(directory, ["--input", "samples.csv", f"--{supplied}", "bundle",
+                                                       "-profile", "docker,test"])
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("requires --input, --reference_bundle and --knowledge_bundle", result.stdout)
+                self.assertNotIn("Submitted process", result.stdout)
+
     def test_older_bundles_require_explicit_annotation_resource_rebuild(self):
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory) / "old-bundle"
             bundle.mkdir()
             (bundle / "bundle.json").write_text(json.dumps({"bundle_format_version": 3}))
             result = self.run_workflow(directory, ["--input", "missing.csv",
-                                                   "--reference_bundle", str(bundle)])
+                                                   "--reference_bundle", str(bundle), "--knowledge_bundle", "knowledge"])
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("Rebuild explicitly with --workflow prepare_reference_bundle", result.stdout)
             self.assertNotIn("Submitted process", result.stdout)
@@ -40,7 +49,7 @@ class WorkflowDispatchTests(unittest.TestCase):
                     "bundle_format_version": 4, "annotation": annotation,
                 }))
                 result = self.run_workflow(directory, ["--input", "missing.csv",
-                                                       "--reference_bundle", str(bundle)])
+                                                       "--reference_bundle", str(bundle), "--knowledge_bundle", "knowledge"])
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("Reference bundle requires compatible VEP 116.3 / RefSeq cache 116", result.stdout)
                 self.assertNotIn("Submitted process", result.stdout)
@@ -54,7 +63,7 @@ class WorkflowDispatchTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertIn("Unsupported pipeline parameters: --profile", result.stdout)
             self.assertIn("Use -profile", result.stdout)
-            self.assertNotIn("Alignment requires", result.stdout)
+            self.assertNotIn("Analysis requires", result.stdout)
             self.assertNotIn("Submitted process", result.stdout)
 
     def test_rejects_all_unknown_names_in_order_for_each_workflow_selection(self):
@@ -69,7 +78,7 @@ class WorkflowDispatchTests(unittest.TestCase):
                 self.assertIn(f"Unsupported pipeline parameters: --_typo, --{foreign}, --outidr, --profile, --zeta.",
                               result.stdout)
                 self.assertIn("Use -profile", result.stdout)
-                self.assertNotIn("Alignment requires", result.stdout)
+                self.assertNotIn("Analysis requires", result.stdout)
                 self.assertNotIn("Submitted process", result.stdout)
                 self.assertFalse((Path(directory) / "results").exists())
                 self.assertFalse((Path(directory) / "reference").exists())
@@ -92,7 +101,7 @@ class WorkflowDispatchTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertIn("Unsupported pipeline parameters: --_unknown, --outidr, --profile.", result.stdout)
                     self.assertIn("Use -profile", result.stdout)
-                    self.assertNotIn("Alignment requires", result.stdout)
+                    self.assertNotIn("Analysis requires", result.stdout)
                     self.assertNotIn("Submitted process", result.stdout)
 
     def test_supported_options_keep_native_profiles_and_configuration_precedence(self):
@@ -113,7 +122,7 @@ class WorkflowDispatchTests(unittest.TestCase):
                                                        "--outdir", "from-cli", "--verify_bundle_checksums", "false",
                                                        "-profile", "docker,test"], config)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
-                self.assertIn("Alignment requires --input and --reference_bundle", result.stdout)
+                self.assertIn("Analysis requires --input, --reference_bundle and --knowledge_bundle", result.stdout)
                 self.assertNotIn("Unsupported pipeline parameters", result.stdout)
                 self.assertNotIn("Submitted process", result.stdout)
                 self.assertFalse((Path(directory) / "from-file").exists())

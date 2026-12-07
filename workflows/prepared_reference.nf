@@ -1,14 +1,9 @@
+include { readBundleManifest; sha256 } from './bundle_files'
+
 def preparedReference(value, verify_checksums) {
     def root = file(value, checkIfExists: true)
     def manifest = root.resolve('bundle.json')
-    if (!manifest.isFile())
-        error('Reference bundle must contain bundle.json')
-    def bundle
-    try {
-        bundle = new groovy.json.JsonSlurper().parseText(manifest.text)
-    } catch (Exception ignored) {
-        error('Reference bundle has malformed bundle.json; rebuild explicitly with --workflow prepare_reference_bundle')
-    }
+    def bundle = readBundleManifest(manifest, 'Reference')
     if (!(bundle instanceof Map) || bundle.bundle_format_version != 4)
         error('Unsupported reference-bundle bundle_format_version; expected 4. Rebuild explicitly with --workflow prepare_reference_bundle to include the offline HGNC mapping')
     def annotation = bundle.annotation
@@ -41,14 +36,8 @@ def preparedReference(value, verify_checksums) {
         def path = root.resolve(relative)
         if (!path.isFile())
             error("Reference-bundle artifact missing: ${relative}")
-        if (verify_checksums) {
-            def digest = java.security.MessageDigest.getInstance('SHA-256')
-            new java.security.DigestInputStream(path.newInputStream(), digest).withCloseable { stream ->
-                stream.transferTo(java.io.OutputStream.nullOutputStream())
-            }
-            if (digest.digest().encodeHex().toString() != bundle.checksums[relative])
-                error("Reference-bundle checksum mismatch: ${relative}")
-        }
+        if (verify_checksums && sha256(path) != bundle.checksums[relative])
+            error("Reference-bundle checksum mismatch: ${relative}")
     }
     def cache = root.resolve('annotation/cache/homo_sapiens_refseq/116_GRCh38')
     if (!cache.isDirectory())

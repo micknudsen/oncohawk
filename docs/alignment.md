@@ -2,7 +2,7 @@
 
 The Oncohawk workflow, selected by `nextflow run .` or explicitly by `nextflow run . --workflow oncohawk`, accepts a [prepared reference bundle](reference-bundle.md) and a sample sheet with one row per gzipped FASTQ pair. It applies shared Cutadapt adapter removal and length filtering, maps each pair with bwa-mem2, and combines rows into one coordinate-sorted, indexed BAM per sample. Duplicate detection considers all lanes of each library together, keeps distinct libraries separate, and retains duplicate records with their flags set. It then runs tumor-only Mutect2 and FilterMutectCalls for each sample, retaining both PASS and rejected records in a compressed, indexed VCF. Offline VEP then creates a second indexed VCF containing RefSeq consequences without replacing the original callset.
 
-It consumes the prepared reference bundle without running bundle preparation, and it requires no knowledge bundle for this analysis. Relative paths passed to `--input`, `--reference_bundle`, and `--outdir` resolve from the launch directory; paths within the sample sheet follow the rule below. Replace `.` with the checkout path when launching outside it.
+It requires the prepared reference bundle and the knowledge bundle built from it. Relative paths passed to `--input`, `--reference_bundle`, `--knowledge_bundle`, and `--outdir` resolve from the launch directory; paths within the sample sheet follow the rule below. Replace `.` with the checkout path when launching outside it.
 
 The workflow uses responsibility-based [process names](process-names.md), including `READS_ALIGN`, `VARIANTS_CALL`, and `VARIANT_CONSEQUENCES_ANNOTATE`. The naming guide maps the previous tool-based names to their replacements for site configurations and execution diagnostics.
 
@@ -65,12 +65,13 @@ Use the [pinned development runtimes](reference-bundle.md#runtime-pins) and a ru
 nextflow run . -profile docker,test \
   --input /path/to/samples.csv \
   --reference_bundle /path/to/prepared-bundle \
+  --knowledge_bundle /path/to/prepared-knowledge \
   --outdir /path/to/new-results
 ```
 
 `--reference_bundle` points to the directory containing format-4 `bundle.json`, `reference.fa`, `reference.fa.fai`, `reference.dict`, the bwa-mem2 indexes, and the prepared `annotation/` subtree. `--outdir` must be a fresh output directory. The Docker profile selects `linux/amd64` containers, including on Apple Silicon; the test profile limits local execution to two CPUs and 4 GiB total task memory. Use compact references locally and full-human-reference inputs on the production cluster.
 
-Analysis accepts only `workflow`, `input`, `reference_bundle`,
+Analysis accepts only `workflow`, `input`, `reference_bundle`, `knowledge_bundle`,
 `verify_bundle_checksums`, and `outdir` as pipeline parameter names. Unsupported
 names, including reference-preparation parameters, fail before input processing
 or task submission. The [strict parameter policy](../README.md) also covers
@@ -78,23 +79,25 @@ parameter/configuration files and previously ignored custom parameters. Use
 `-profile` with one dash to select a Nextflow profile; `--profile` fails with a
 correction. Existing output-directory protection can report an error first.
 
-Before processing reads, alignment validates the bundle manifest's structure,
-supported format version 4, artifact paths, and required checksum entries. It
-checks that the alignment artifacts and all annotation artifacts, including the complete declared RefSeq-cache file inventory, exist as regular files. Software/cache identity and annotation paths are required; older bundles must be rebuilt explicitly. Normal
-startup does not read artifact contents or calculate checksums. Sample-sheet and
-FASTQ path checks also complete before Cutadapt submission; they do not validate
-FASTQ contents.
+Before reading the sample sheet, analysis checks both manifests and their required
+files. The format-4 reference bundle must declare compatible annotation software
+and cache versions, artifact paths, and a complete checksum inventory for its
+alignment and annotation assets. The format-2 knowledge bundle must identify
+the knowledge format, declare SHA-256 digests for its gene table, reporting
+regions, and paired reference manifest, and contain `genes.tsv` and
+`reporting_regions.bed`. Rebuild older bundles using their preparation workflows.
 
-Add `--verify_bundle_checksums` to an `oncohawk` run to verify SHA-256 checksums
-of every alignment and annotation artifact, including all cache contents, against the manifest before processing
-reads. The option defaults to off; `--verify_bundle_checksums false` explicitly
-keeps lightweight validation. Verification streams one file at a time in the
-Nextflow launcher on the submission host, with bounded memory, once per invocation
-including `-resume`. It is outside individual SLURM task resource allocations.
-Any checksum mismatch fails before Cutadapt starts; successful verification
-continues into analysis. Default validation does not detect artifact-content
-corruption, although downstream tools may reject corrupt inputs. Reference
-preparation still generates the bundle's checksums in both cases.
+By default, or with `--verify_bundle_checksums false`, these startup checks skip
+digest comparisons. Add `--verify_bundle_checksums` to verify every reference
+artifact and both knowledge files, and to compare the exact bytes of the reference
+`bundle.json` with the digest recorded during knowledge preparation. Both directories
+can move independently. Changing even the whitespace in the reference manifest
+requires a newly paired knowledge bundle for verified analysis.
+
+Verification streams one file at a time in the Nextflow launcher on the
+submission host, once per invocation including `-resume`. Any mismatch fails
+before sample processing. Sample-sheet and FASTQ path checks also complete
+before Cutadapt submission.
 
 Every pair passes through the same pristine Cutadapt step. Supplied sequences are [regular 3′ adapters](https://cutadapt.readthedocs.io/en/v5.2/guide.html#regular-3-adapters) for the corresponding mate: a full internal match removes the adapter and following sequence, and a partial match at the read's end can also be removed. Cutadapt's default matching rules apply. Adapters are never inferred automatically, and an unconfigured mate receives no adapter removal.
 
@@ -179,6 +182,7 @@ Bare flags use Nextflow's default filenames. To choose predictable filenames, su
 nextflow run . -profile docker,test \
   --input /path/to/samples.csv \
   --reference_bundle /path/to/prepared-bundle \
+  --knowledge_bundle /path/to/prepared-knowledge \
   --outdir /path/to/new-results \
   -with-trace trace.tsv \
   -with-report report.html \
@@ -216,7 +220,7 @@ This check also applies to read-only `nextflow config` inspection. Inspect analy
 
 The SLURM profile enables [community-style resource retries](resource-retries.md): one retry with growing resource requests, optional native caps, and standard configuration overrides. First-attempt allocations remain unchanged; ordinary local Docker behavior is unchanged.
 
-Copy [the site example](../conf/site.example.config) and replace its queue/account and shared paths. This file contains only shared cluster settings. For the selected Oncohawk workflow, the `slurm` profile automatically loads [alignment process allocations](../conf/oncohawk_resources.config); copy these separately to customize CPU, memory, and time. Allocations for `READS_TRIM`, `READS_ALIGN`, `SAMPLE_ALIGNMENTS_MERGE`, `SAMPLE_DUPLICATES_MARK`, and `SAMPLE_BAM_INDEX` are illustrative, not measured requirements. Inputs, the reference bundle, work directory, output directory, and Apptainer cache must be accessible to the submission host and compute nodes.
+Copy [the site example](../conf/site.example.config) and replace its queue/account and shared paths. This file contains only shared cluster settings. For the selected Oncohawk workflow, the `slurm` profile automatically loads [alignment process allocations](../conf/oncohawk_resources.config); copy these separately to customize CPU, memory, and time. Allocations for `READS_TRIM`, `READS_ALIGN`, `SAMPLE_ALIGNMENTS_MERGE`, `SAMPLE_DUPLICATES_MARK`, and `SAMPLE_BAM_INDEX` are illustrative, not measured requirements. Inputs, both bundles, work directory, output directory, and Apptainer cache must be accessible to the submission host and compute nodes.
 
 ```bash
 mkdir -p .local
@@ -226,6 +230,7 @@ cp conf/oncohawk_resources.config .local/alignment-resources.config
 nextflow run . -profile slurm -c .local/site.config,.local/alignment-resources.config \
   --input /shared/PROJECT/samples.csv \
   --reference_bundle /shared/PROJECT/bundles/grch38-no-alt \
+  --knowledge_bundle /shared/PROJECT/bundles/aml-mds \
   --outdir /shared/PROJECT/results/run-001
 ```
 

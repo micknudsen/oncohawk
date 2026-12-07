@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 from annotation_fixture import annotation_arguments
+from reporting_fixture import FIXTURE_CONTIG, prepare_analysis_knowledge, reporting_cache
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -39,19 +40,21 @@ class AlignmentTests(unittest.TestCase):
         cls.chr2 = "".join(generator.choices("ACGT", k=6000))
         fasta = cls.reference_directory / "source.fa.gz"
         with gzip.open(fasta, "wt") as handle:
-            handle.write(f">chr1\n{cls.chr1}\n>chr2\n{cls.chr2}\n")
+            handle.write(f">chr1\n{cls.chr1}\n>chr2\n{cls.chr2}\n{FIXTURE_CONTIG}")
         bed = cls.reference_directory / "mask.bed"
         bed.write_text("chr1\t4000\t4010\n")
         cls.bundle = cls.reference_directory / "bundle"
         result = subprocess.run([
             os.environ.get("NEXTFLOW", "nextflow"), "run", str(PROJECT), "--workflow", "prepare_reference_bundle",
             "-profile", "docker,test", "--fasta", str(fasta), "--exclusions_bed", str(bed),
-            *annotation_arguments(cls.reference_directory, fasta.read_bytes()),
+            *annotation_arguments(cls.reference_directory, fasta.read_bytes(),
+                                  reporting_cache(cls.reference_directory, tp53_source="fixture")),
             "--outdir", str(cls.bundle),
         ], cwd=cls.reference_directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (cls.reference_directory / "preparation.log").write_text(result.stdout)
         if result.returncode or "There's no process matching config selector" in result.stdout:
             raise AssertionError(result.stdout)
+        cls.knowledge = prepare_analysis_knowledge(cls.bundle)
 
     def setUp(self):
         self.directory = Path(tempfile.mkdtemp(prefix="alignment-", dir=PROJECT / ".local/tests"))
@@ -93,7 +96,7 @@ class AlignmentTests(unittest.TestCase):
             *([config_mode, str(config)] if config else []), "run", str(PROJECT),
             "-profile", profile,
             *diagnostic_flags,
-            "--reference_bundle", str(self.bundle), "--input", str(self.sheet),
+            "--reference_bundle", str(self.bundle), "--knowledge_bundle", str(self.knowledge), "--input", str(self.sheet),
             *(["--outdir", str(outdir if outdir is not None else self.output)] if not default_output else []),
             *(["--workflow", workflow] if workflow else []),
             *arguments,
@@ -1064,7 +1067,7 @@ class AlignmentTests(unittest.TestCase):
         self.assertFalse((self.output / "samples/S1/alignments/S1.bam").exists())
         self.assertFalse((self.output / "samples/S1/alignments/S1.bam.bai").exists())
 
-    def test_skips_reference_checksums_by_default_or_when_explicitly_disabled(self):
+    def test_skips_both_bundle_checksums_by_default_or_when_explicitly_disabled(self):
         pairs = [("known", self.chr1[100:200], reverse_complement(self.chr1[300:400]))]
         self.reads(pairs)
         self.samples()
@@ -1074,6 +1077,12 @@ class AlignmentTests(unittest.TestCase):
         # Keep usable reference bytes while making every recorded digest disagree.
         manifest["checksums"] = {path: "0" * 64 for path in manifest["checksums"]}
         manifest_path.write_text(json.dumps(manifest))
+        self.knowledge = Path(shutil.copytree(self.knowledge, self.directory / "knowledge"))
+        knowledge_manifest = self.knowledge / "bundle.json"
+        knowledge = json.loads(knowledge_manifest.read_bytes())
+        for field in ("genes_sha256", "reporting_regions_sha256", "reference_manifest_sha256"):
+            knowledge[field] = "0" * 64
+        knowledge_manifest.write_text(json.dumps(knowledge))
         for label, arguments in [("default", []), ("false", ["--verify_bundle_checksums", "false"])]:
             with self.subTest(mode=label):
                 self.output = self.directory / label
@@ -1086,6 +1095,8 @@ class AlignmentTests(unittest.TestCase):
         self.bundle = Path(shutil.copytree(self.bundle, self.directory / "bundle"))
         manifest = json.loads((self.bundle / "bundle.json").read_text())
         artifacts = [self.bundle / relative for relative in manifest["checksums"]]
+        self.knowledge = Path(shutil.copytree(self.knowledge, self.directory / "knowledge"))
+        artifacts.extend([self.knowledge / "genes.tsv", self.knowledge / "reporting_regions.bed"])
         modes = {path: path.stat().st_mode for path in artifacts}
         try:
             for path in artifacts:
@@ -1111,6 +1122,41 @@ class AlignmentTests(unittest.TestCase):
         finally:
             for path, mode in modes.items():
                 path.chmod(mode)
+
+    def test_rejects_invalid_knowledge_manifests_before_processing_samples(self):
+        self.knowledge = Path(shutil.copytree(self.knowledge, self.directory / "knowledge"))
+        manifest = self.knowledge / "bundle.json"
+        valid = json.loads(manifest.read_bytes())
+        invalid = [
+            (json.dumps(dict(valid, bundle_format_version=1)), "Unsupported knowledge-bundle"),
+            (json.dumps(dict(valid, bundle_format="other")), "Unsupported knowledge-bundle"),
+            ("[]", "Unsupported knowledge-bundle"),
+            (json.dumps(dict(valid, genes_sha256="unavailable")), "genes_sha256"),
+            ("{", "Knowledge bundle has malformed bundle.json"),
+        ]
+        for field in ("genes_sha256", "reporting_regions_sha256", "reference_manifest_sha256"):
+            missing = valid.copy()
+            del missing[field]
+            invalid.extend([(json.dumps(missing), field), (json.dumps(dict(valid, **{field: 1})), field)])
+        for content, diagnostic in invalid:
+            with self.subTest(diagnostic=diagnostic, content=content):
+                manifest.write_text(content)
+                result = self.align()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(diagnostic, result.stdout)
+                self.assertNotIn("Submitted process", result.stdout)
+
+    def test_rejects_missing_knowledge_files_before_processing_samples(self):
+        self.knowledge = Path(shutil.copytree(self.knowledge, self.directory / "knowledge"))
+        for name in ("genes.tsv", "reporting_regions.bed", "bundle.json"):
+            with self.subTest(file=name):
+                artifact = self.knowledge / name
+                artifact.rename(self.directory / name)
+                result = self.align()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(name, result.stdout)
+                self.assertNotIn("Submitted process", result.stdout)
+                (self.directory / name).rename(artifact)
 
     def test_rejects_invalid_reference_manifests_in_both_modes(self):
         self.reads([("known", self.chr1[100:200], reverse_complement(self.chr1[300:400]))])
@@ -1168,11 +1214,29 @@ class AlignmentTests(unittest.TestCase):
             finally:
                 backup.rename(path)
 
-    def test_verifies_all_reference_artifacts_including_on_resume(self):
+    def test_verifies_knowledge_artifacts_and_exact_reference_manifest(self):
+        self.bundle = Path(shutil.copytree(self.bundle, self.directory / "reference"))
+        self.knowledge = Path(shutil.copytree(self.knowledge, self.directory / "knowledge"))
+        for path, diagnostic in [
+            (self.knowledge / "genes.tsv", "Knowledge-bundle checksum mismatch: genes.tsv"),
+            (self.knowledge / "reporting_regions.bed", "Knowledge-bundle checksum mismatch: reporting_regions.bed"),
+            (self.bundle / "bundle.json", "Knowledge-bundle reference pairing mismatch"),
+        ]:
+            with self.subTest(path=path):
+                original = path.read_bytes()
+                path.write_bytes(original + b"\n")
+                result = self.align(arguments=["--verify_bundle_checksums"])
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn(diagnostic, result.stdout)
+                self.assertNotIn("Submitted process", result.stdout)
+                path.write_bytes(original)
+
+    def test_verifies_relocated_bundles_and_all_reference_artifacts_including_on_resume(self):
         pairs = [("known", self.chr1[100:200], reverse_complement(self.chr1[300:400]))]
         self.reads(pairs)
         self.samples()
-        self.bundle = Path(shutil.copytree(self.bundle, self.directory / "bundle"))
+        self.bundle = Path(shutil.copytree(self.bundle, self.directory / "relocated-reference"))
+        self.knowledge = Path(shutil.copytree(self.knowledge, self.directory / "relocated-knowledge"))
         result = self.align(arguments=["--verify_bundle_checksums"])
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assert_sample_tree(["S1"])

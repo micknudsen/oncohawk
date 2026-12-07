@@ -117,7 +117,7 @@ class KnowledgePreparationTests(unittest.TestCase):
         fasta = self.directory / "reference-input.fa"
         result = self.run_workflow("prepare_reference_bundle", "--outdir", "missing-target-reference",
                                    "--fasta", str(fasta), "--exclusions_bed", str(self.directory / "mask.bed"),
-                                   *annotation_arguments(source, fasta.read_bytes(), reporting_cache(source, include_tp53=False)))
+                                   *annotation_arguments(source, fasta.read_bytes(), reporting_cache(source, tp53_source="absent")))
         self.assertEqual(result.returncode, 0, result.stdout)
         result = self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", "missing-target-reference",
                                    "--outdir", "missing-target-knowledge")

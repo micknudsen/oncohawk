@@ -14,6 +14,7 @@ import tempfile
 import unittest
 
 from annotation_fixture import HGNC_ARGUMENTS, VEP_IMAGE
+from reporting_fixture import FIXTURE_CONTIG, prepare_analysis_knowledge, reporting_cache
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -51,19 +52,24 @@ class AnnotationTests(unittest.TestCase):
         source = cls.root / "alignment.fa.gz"
         cls.source = source
         with gzip.open(source, "wt") as handle:
-            handle.write(">chr1\n" + "\n".join(lines[1:]) + "\n>unsupported\n" + cls.unsupported + "\n")
+            handle.write(">chr1\n" + "\n".join(lines[1:]) + "\n>unsupported\n" + cls.unsupported + "\n" + FIXTURE_CONTIG)
+        annotation = cls.root / "annotation.fa.gz"
+        with gzip.open(annotation, "wt") as handle:
+            handle.write("\n".join(lines) + "\n" + FIXTURE_CONTIG)
+        cls.cache = reporting_cache(cls.root, tp53_source="fixture")
         bed = cls.root / "mask.bed"
         bed.write_text("# Sequence fixtures use explicitly chosen masks in separate context tests.\n")
         result = subprocess.run([
             os.environ.get("NEXTFLOW", "nextflow"), "run", str(PROJECT),
             "--workflow", "prepare_reference_bundle", "-profile", "docker,test",
             "--fasta", str(source), "--exclusions_bed", str(bed),
-            "--annotation_fasta", str(DATA / "annotation.fa.gz"),
-            "--vep_cache", str(DATA / "refseq-cache.tar.gz"), *HGNC_ARGUMENTS, "--outdir", str(cls.bundle),
+            "--annotation_fasta", str(annotation),
+            "--vep_cache", str(cls.cache), *HGNC_ARGUMENTS, "--outdir", str(cls.bundle),
         ], cwd=cls.root, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (cls.root / "preparation.log").write_text(result.stdout)
         if result.returncode:
             raise AssertionError(result.stdout)
+        cls.knowledge = prepare_analysis_knowledge(cls.bundle)
         result = subprocess.run([
             os.environ.get("NEXTFLOW", "nextflow"), "config", "-o", "json", str(PROJECT),
         ], cwd=cls.root, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -220,11 +226,12 @@ class AnnotationTests(unittest.TestCase):
             writer.writerows(rows)
         return sheet
 
-    def analyze(self, sheet, output, bundle=None, config=None, resume=False):
+    def analyze(self, sheet, output, bundle=None, knowledge=None, config=None, resume=False):
         result = subprocess.run([
             os.environ.get("NEXTFLOW", "nextflow"), *(["-c", str(config)] if config else []),
             "run", str(PROJECT), "-profile", "docker,test",
-            "--input", str(sheet), "--reference_bundle", str(bundle or self.bundle), "--outdir", str(output),
+            "--input", str(sheet), "--reference_bundle", str(bundle or self.bundle),
+            "--knowledge_bundle", str(knowledge or self.knowledge), "--outdir", str(output),
             *(["-resume"] if resume else []),
         ], cwd=self.directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (self.directory / f"{output.name}.log").write_text(result.stdout)
@@ -334,6 +341,7 @@ class AnnotationTests(unittest.TestCase):
             handle.write(">1\n")
             for offset in range(0, len(masked_sequence), 60):
                 handle.write(masked_sequence[offset:offset + 60] + "\n")
+            handle.write(FIXTURE_CONTIG)
         bed = self.directory / "mask.bed"
         bed.write_text("# Alignment is identical in both public context runs.\n")
         bundle = self.directory / "masked-annotation-bundle"
@@ -342,7 +350,7 @@ class AnnotationTests(unittest.TestCase):
             "--workflow", "prepare_reference_bundle", "-profile", "docker,test",
             "--fasta", str(self.source), "--exclusions_bed", str(bed),
             "--annotation_fasta", str(annotation),
-            "--vep_cache", str(DATA / "refseq-cache.tar.gz"), *HGNC_ARGUMENTS, "--outdir", str(bundle),
+            "--vep_cache", str(self.cache), *HGNC_ARGUMENTS, "--outdir", str(bundle),
         ], cwd=self.directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (self.directory / "masked-annotation-preparation.log").write_text(result.stdout)
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -353,7 +361,7 @@ class AnnotationTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256((bundle / "reference.fa").read_bytes()).digest(),
                          hashlib.sha256((self.bundle / "reference.fa").read_bytes()).digest())
         control_output = self.directory / "masked-annotation-results"
-        self.analyze(sheet, control_output, bundle=bundle, resume=True)
+        self.analyze(sheet, control_output, bundle=bundle, knowledge=prepare_analysis_knowledge(bundle), resume=True)
         control_path, _, _, csq = self.preserved_callset(control_output, "Context")
         self.assertEqual(vcf(control_path)[1], vcf(original_path)[1])
         transcript = next(row for row in csq["1232281"] if row["Feature"] == "NM_080605.4")
