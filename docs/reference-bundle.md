@@ -15,7 +15,7 @@ Required CI checks every installed module file against its pinned upstream Git o
 ## Inputs and masking
 
 Reference preparation accepts only the pipeline parameter names below plus
-`workflow`. Supplying `input`, `reference_bundle`, or `verify_bundle_checksums`
+`workflow`. Supplying `input`, `reference_bundle`, `knowledge_bundle`, or `verify_bundle_checksums`
 to reference preparation causes an error before input processing or task submission.
 The [strict parameter policy](../README.md) applies to CLI, parameter files, and
 configuration files, including previously ignored custom parameters. Select a

@@ -1,3 +1,4 @@
+include { validatePreparedKnowledge } from './prepared_knowledge'
 include { preparedReference } from './prepared_reference'
 include { ENSEMBLVEP_VEP as VARIANT_CONSEQUENCES_ANNOTATE } from '../modules/nf-core/ensemblvep/vep/main'
 include { CUTADAPT as READS_TRIM } from '../modules/nf-core/cutadapt/main'
@@ -105,14 +106,16 @@ def sampleInputs(table, sheet) {
 
 workflow ONCOHAWK {
     main:
-    if (!params.input || !params.reference_bundle)
-        error('Alignment requires --input and --reference_bundle')
+    if (!params.input || !params.reference_bundle || !params.knowledge_bundle)
+        error('Analysis requires --input, --reference_bundle and --knowledge_bundle')
     output_path = params._oncohawk_output_path
     if (!(output_path instanceof java.net.URI))
         error('Invalid internal output-directory state; do not override _oncohawk_output_path')
     if (java.nio.file.Path.of(output_path) != workflow.outputDir)
         error('Analysis output selection must use --outdir; do not override native outputDir or -output-dir')
-    reference = preparedReference(params.reference_bundle, params.verify_bundle_checksums.toString().toBoolean())
+    verify_checksums = params.verify_bundle_checksums.toString().toBoolean()
+    reference = preparedReference(params.reference_bundle, verify_checksums)
+    validatePreparedKnowledge(params.knowledge_bundle, reference.manifest, verify_checksums)
     sheet = file(params.input, checkIfExists: true)
     inputs = channel.of(sheet)
         .splitCsv(quote: '"').toList()

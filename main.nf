@@ -5,7 +5,7 @@ include { ONCOHAWK } from './workflows/oncohawk'
 workflow {
     main:
     workflow_parameters = [
-        oncohawk: ['input', 'reference_bundle', 'verify_bundle_checksums'],
+        oncohawk: ['input', 'reference_bundle', 'knowledge_bundle', 'verify_bundle_checksums'],
         prepare_knowledge_bundle: ['reference_bundle', 'verify_bundle_checksums'],
         prepare_reference_bundle: ['fasta', 'exclusions_bed', 'downloads_dir', 'download_ca_bundle',
             'fasta_sha256', 'exclusions_bed_sha256', 'fasta_identity', 'exclusions_bed_identity',

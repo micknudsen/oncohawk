@@ -4,6 +4,7 @@ import csv
 import gzip
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -20,13 +21,18 @@ def tp53_sequence():
     return b"N" * 7660000 + gzip.decompress((TP53 / "genomic-sequence.txt.gz").read_bytes())
 
 
-def reporting_cache(directory, include_tp53=True):
-    """Combine the 39 synthetic targets with the genuine TP53 transcript subset."""
+FIXTURE_CONTIG = ">fixture\nACGTTGCAACGTACGT\n"
+
+
+def reporting_cache(directory, tp53_source="refseq"):
+    """Use the genuine TP53 block by default or a tiny stand-in for alignment-only tests."""
+    if tp53_source not in {"refseq", "fixture", "absent"}:
+        raise ValueError(f"Unknown TP53 fixture source: {tp53_source}")
     targets = {symbol for group in EXPECTED_GROUPS.values() for symbol in group}
     transcripts = []
     with HGNC.open() as handle:
         for row in csv.DictReader(handle, delimiter="\t"):
-            if row["symbol"] not in targets or row["symbol"] == "TP53":
+            if row["symbol"] not in targets or (row["symbol"] == "TP53" and tp53_source != "fixture"):
                 continue
             spans = [("NM", 1, 8)]
             if row["symbol"] == "FLT3":
@@ -49,7 +55,20 @@ def reporting_cache(directory, include_tp53=True):
         for entry in original:
             result.addfile(entry, original.extractfile(entry) if entry.isfile() else None)
         result.addfile(member, io.BytesIO(block))
-        if include_tp53:
+        if tp53_source == "refseq":
             result.add(TP53 / "7000001-8000000.gz",
                        arcname="homo_sapiens_refseq/116_GRCh38/17/7000001-8000000.gz")
     return archive
+
+
+def prepare_analysis_knowledge(reference):
+    """Prepare a matching knowledge bundle for a public analysis fixture."""
+    project = Path(__file__).resolve().parents[1]
+    output = reference.with_name(reference.name + "-knowledge")
+    result = subprocess.run([
+        os.environ.get("NEXTFLOW", "nextflow"), "run", str(project), "-profile", "docker,test",
+        "--workflow", "prepare_knowledge_bundle", "--reference_bundle", str(reference), "--outdir", str(output),
+    ], cwd=reference.parent, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode:
+        raise AssertionError(result.stdout)
+    return output

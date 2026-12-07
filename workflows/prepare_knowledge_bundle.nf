@@ -1,9 +1,6 @@
+include { sha256 } from './bundle_files'
 include { preparedReference } from './prepared_reference'
 include { KNOWLEDGE_BUNDLE_ASSEMBLE } from '../modules/local/knowledge_bundle_assemble'
-
-def sha256(path) {
-    java.security.MessageDigest.getInstance('SHA-256').digest(path.bytes).encodeHex().toString()
-}
 
 workflow PREPARE_KNOWLEDGE_BUNDLE {
     main:
