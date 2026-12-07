@@ -153,6 +153,7 @@ workflow PREPARE_REFERENCE_BUNDLE {
     modules = new groovy.json.JsonSlurper().parseText(file("$repository/modules.json").text)
     source_paths = [
         'main.nf', 'nextflow.config', 'workflows/prepare_reference_bundle.nf',
+        'assets/reference/ncbi_gene_to_hgnc.tsv',
         'conf/prepare_reference_bundle.config', 'conf/prepare_reference_bundle_resources.config',
         'conf/common.config', 'conf/slurm.config',
         'bin/validate_reference.py', 'bin/package_reference.py', 'bin/download_reference.py', 'bin/prepare_annotation.py',

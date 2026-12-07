@@ -153,7 +153,9 @@ class AnnotationPreparationTests(unittest.TestCase):
         self.assertEqual(source["uri"], "https://storage.googleapis.com/public-download-files/"
                          "hgnc/archive/archive/quarterly/tsv/hgnc_complete_set_2026-10-06.tsv")
         self.assertEqual(source["sha256"], "8bf6f686e640dbc864a346484626953621b0500d900d26cd085a35c2782d725d")
-        self.assertEqual(manifest["checksums"][path], hashlib.sha256(table.read_bytes()).hexdigest())
+        digest = hashlib.sha256(table.read_bytes()).hexdigest()
+        self.assertEqual(manifest["checksums"][path], digest)
+        self.assertEqual(manifest["workflow"]["source_sha256"]["assets/reference/ncbi_gene_to_hgnc.tsv"], digest)
 
     def test_records_masks_assembly_gaps_aliases_and_unmatched_contigs(self):
         self.source.write_text(">chr1\nACGTNNACGT\n>chrM\nATGC\n>chrUn_KI270442v1\nAACG\n"
