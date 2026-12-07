@@ -33,3 +33,13 @@ MXRA8 is on the reverse strand. Its real cache `_rna_edit` at transcript positio
 The Lys2 in-frame deletion example is representation-sensitive in VEP 116.3: its shown GAAG>G representation gives p.Lys2del, while Mutect2 can left-normalize across the initiation codon to 1232280 TGAA>T, for which VEP reports p.Lys2? and start-related terms despite c.4_6del. The workflow preserves this native output. The public calling/annotation test uses the downstream Trp8 deletion for an unambiguous independently specified protein result.
 
 [The annotation acceptance record](../../../docs/variant-annotation-acceptance.md) distinguishes public Nextflow workflow tests from controlled native VEP tests. Routine tests use only these compact committed assets; no production cache or whole-human FASTA download is required.
+
+## TP53 reporting-region fixture
+
+`tp53/7000001-8000000.gz` contains all 26 known TP53 transcript objects from chromosome 17 block `7000001-8000000.gz` in the same pinned RefSeq cache. The original block is 6,503,511 bytes. Selecting NCBI Gene ID 7157 and transcript accessions beginning with NM_ or NR_, preserving the objects and their original order, and writing the chromosome 17 hash with canonical Storable `nstore_fd` and `gzip -n -9` yields the 87,546-byte subset. The objects retain their original coordinates, exons, coding annotations and MANE metadata. Source and fixture hashes are in [provenance.json](provenance.json).
+
+`tp53/genomic-sequence.txt.gz` contains the exact 30,000 uppercase bases at GRCh38 chromosome 17 positions 7,660,001–7,690,000 inclusive from the pinned unmasked Ensembl primary assembly. The test reference pads preceding positions with N to preserve genomic coordinates. The public knowledge-preparation test expects the union of known TP53 transcript spans in BED coordinates to be `chr17  7668420  7687490  HGNC:11998`. The same bounds are present in the independent [UCSC curated RefSeq table](https://hgdownload.soe.ucsc.edu/goldenPath/hg38/database/ncbiRefSeqCurated.txt.gz).
+
+An offline Docker run of VEP 116.3 using the compact TP53 cache and genomic sequence returned the MANE Select missense consequence `NM_000546.6:c.524G>A`, `NP_000537.3:p.Arg175His` for GRCh38 chr17:7675088 C>T. The variant and coding consequence have independent support in [ClinVar](https://www.ncbi.nlm.nih.gov/clinvar/variation/12374/).
+
+For knowledge preparation, the other 39 target genes have small synthetic cache records on a separate 16-base fixture contig. These exercise overlapping labels, disjoint spans, the NM_/NR_ selection and mapping by NCBI Gene ID. See [the fixture builder](../../reporting_fixture.py).

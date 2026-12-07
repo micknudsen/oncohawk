@@ -12,6 +12,7 @@ import unittest
 
 from annotation_fixture import annotation_arguments
 from knowledge_expectations import EXPECTED_GROUPS
+from reporting_fixture import reporting_cache, tp53_sequence
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -26,7 +27,7 @@ class KnowledgePreparationTests(unittest.TestCase):
         cls.addClassCleanup(temporary.cleanup)
         cls.directory = Path(temporary.name)
         fasta = cls.directory / "reference-input.fa"
-        fasta.write_text(">chr1\nACGTTGCAACGTACGT\n")
+        fasta.write_bytes(b">chr1\nACGTTGCAACGTACGT\n>fixture\nACGTTGCAACGTACGT\n>chr17\n" + tp53_sequence() + b"\n")
         bed = cls.directory / "mask.bed"
         bed.write_text("chr1\t0\t2\n")
         cls.config = cls.directory / "offline.config"
@@ -34,7 +35,8 @@ class KnowledgePreparationTests(unittest.TestCase):
                               "docker.fixOwnership = true\n")
         reference = cls.run_workflow("prepare_reference_bundle", "--fasta", str(fasta),
                                      "--exclusions_bed", str(bed),
-                                     *annotation_arguments(cls.directory, fasta.read_bytes()))
+                                     *annotation_arguments(cls.directory, fasta.read_bytes(),
+                                                           cache=reporting_cache(cls.directory)))
         if reference.returncode:
             raise AssertionError(reference.stdout)
 
@@ -49,18 +51,30 @@ class KnowledgePreparationTests(unittest.TestCase):
         result = self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", "reference")
         self.assertEqual(result.returncode, 0, result.stdout)
         output = self.directory / "knowledge"
-        self.assertEqual(sorted(path.name for path in output.iterdir()), ["bundle.json", "genes.tsv"])
+        self.assertEqual(sorted(path.name for path in output.iterdir()),
+                         ["bundle.json", "genes.tsv", "reporting_regions.bed"])
         table = output / "genes.tsv"
         self.assertEqual(table.read_bytes(), (PROJECT / "assets/knowledge/genes.tsv").read_bytes())
         manifest = json.loads((output / "bundle.json").read_bytes())
         self.assertEqual(manifest["bundle_format"], "oncohawk_knowledge_bundle")
-        self.assertEqual(manifest["bundle_format_version"], 1)
+        self.assertEqual(manifest["bundle_format_version"], 2)
         self.assertEqual(manifest["genes_sha256"], hashlib.sha256(table.read_bytes()).hexdigest())
         self.assertEqual(manifest["reference_manifest_sha256"],
                          hashlib.sha256((self.directory / "reference/bundle.json").read_bytes()).hexdigest())
 
         with table.open(encoding="utf-8", newline="") as handle:
             rows = list(csv.DictReader(handle, delimiter="\t"))
+        bed = output / "reporting_regions.bed"
+        self.assertEqual(manifest["reporting_regions_sha256"], hashlib.sha256(bed.read_bytes()).hexdigest())
+        regions = [line.split("\t") for line in bed.read_text().splitlines()]
+        self.assertEqual({gene for _, _, _, gene in regions}, {row["hgnc_id"] for row in rows})
+        self.assertEqual(len({gene for _, _, _, gene in regions}), 40)
+        self.assertEqual([(chrom, int(start), int(end)) for chrom, start, end, gene in regions
+                          if gene == "HGNC:3765"], [("fixture", 1, 8), ("fixture", 11, 16)])
+        self.assertEqual([row for row in regions if row[3] == "HGNC:11998"],
+                         [["chr17", "7668420", "7687490", "HGNC:11998"]])
+        self.assertIn(["fixture", "0", "8", "HGNC:18318"], regions)
+        self.assertEqual(len(regions), 41)
         self.assertEqual(len(rows), 67)
         by_gene = {(row["disease"], row["symbol"]): row for row in rows}
         self.assertEqual(len(by_gene), 67)
@@ -96,6 +110,20 @@ class KnowledgePreparationTests(unittest.TestCase):
                                    "--outdir", "uninventoried-mapping")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn("Reference bundle must checksum", result.stdout)
+
+    def test_missing_target_transcripts_stop_knowledge_preparation(self):
+        source = self.directory / "without-tp53"
+        source.mkdir()
+        fasta = self.directory / "reference-input.fa"
+        result = self.run_workflow("prepare_reference_bundle", "--outdir", "missing-target-reference",
+                                   "--fasta", str(fasta), "--exclusions_bed", str(self.directory / "mask.bed"),
+                                   *annotation_arguments(source, fasta.read_bytes(), reporting_cache(source, include_tp53=False)))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        result = self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", "missing-target-reference",
+                                   "--outdir", "missing-target-knowledge")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("No usable RefSeq reporting region for HGNC:11998", result.stdout)
+        self.assertFalse((self.directory / "missing-target-knowledge").exists())
 
     def test_reference_artifact_checksums_are_opt_in(self):
         damaged = self.directory / "damaged-reference"
