@@ -17,7 +17,7 @@ def checksum(path):
     return digest.hexdigest()
 
 
-fasta, index, fai, dictionary, validation, annotation, metadata, versions = sys.argv[1:]
+fasta, index, fai, dictionary, validation, annotation, gene_mapping, metadata, versions = sys.argv[1:]
 metadata = json.loads(base64.b64decode(metadata))
 tools = json.loads(base64.b64decode(versions))
 bundle = Path("bundle")
@@ -29,6 +29,17 @@ shutil.copyfile(fai, bundle / "reference.fa.fai")
 shutil.copyfile(dictionary, bundle / "reference.dict")
 shutil.copytree(annotation, bundle / "annotation")
 annotation_report = json.loads((bundle / "annotation/resource_metadata.json").read_text())
+mapping_path = "annotation/ncbi_gene_to_hgnc.tsv"
+shutil.copyfile(gene_mapping, bundle / mapping_path)
+if checksum(bundle / mapping_path) != "3bb2371f097c49d6d2e2ff1956e3ae35f10bb6bb169a176c9a587b1bbc2c0b40":
+    sys.exit("HGNC identifier mapping differs from the pinned HGNC complete set projection")
+annotation_report["annotation"]["ncbi_gene_to_hgnc"] = mapping_path
+metadata["sources"]["hgnc_complete_set"] = {
+    "uri": "https://storage.googleapis.com/public-download-files/hgnc/archive/archive/quarterly/tsv/"
+           "hgnc_complete_set_2026-10-06.tsv",
+    "identity": {"dataset": "HGNC complete set", "release": "2026-10-06"},
+    "sha256": "8bf6f686e640dbc864a346484626953621b0500d900d26cd085a35c2782d725d",
+}
 report = json.loads(Path(validation).read_text())
 report["sources"].update(annotation_report["sources"])
 metadata.update({
@@ -46,5 +57,5 @@ metadata.update({
 })
 for key, checksums in report["sources"].items():
     metadata["sources"][key].update(checksums)
-manifest = {"bundle_format_version": 3, **metadata}
+manifest = {"bundle_format_version": 4, **metadata}
 (bundle / "bundle.json").write_text(json.dumps(manifest, indent=2) + "\n")

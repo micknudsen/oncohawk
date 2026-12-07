@@ -84,6 +84,36 @@ class KnowledgePreparationTests(unittest.TestCase):
             for term in terms:
                 self.assertIn(term, by_gene[membership]["note"], membership)
 
+    def test_requires_offline_mapping_and_optionally_verifies_its_bytes(self):
+        reference = self.directory / "mapping-reference"
+        shutil.copytree(self.directory / "reference", reference)
+        manifest_path = reference / "bundle.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        relative = manifest["annotation"]["ncbi_gene_to_hgnc"]
+        table = reference / relative
+        with table.open("ab") as handle:
+            handle.write(b"\n")
+
+        def prepare(output, *options):
+            return self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", str(reference),
+                                     "--outdir", output, *options)
+
+        result = prepare("unverified-mapping")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        result = prepare("verified-mapping", "--verify_bundle_checksums")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"Reference-bundle checksum mismatch: {relative}", result.stdout)
+
+        table.unlink()
+        result = prepare("missing-mapping")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"Reference-bundle artifact missing: {relative}", result.stdout)
+        del manifest["checksums"][relative]
+        manifest_path.write_text(json.dumps(manifest))
+        result = prepare("uninventoried-mapping")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Reference bundle must checksum", result.stdout)
+
     def test_reference_artifact_checksums_are_opt_in(self):
         damaged = self.directory / "damaged-reference"
         shutil.copytree(self.directory / "reference", damaged)

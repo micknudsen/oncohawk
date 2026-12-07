@@ -182,7 +182,7 @@ class ReferencePreparationTests(unittest.TestCase):
                          ["36 2 2", "4 4 N", "20 2 N"])
         manifest = json.loads((self.bundle / "bundle.json").read_text())
         self.assertEqual(next(iter(manifest)), "bundle_format_version")
-        self.assertEqual(manifest["bundle_format_version"], 3)
+        self.assertEqual(manifest["bundle_format_version"], 4)
         self.assertEqual(manifest["fasta"], "reference.fa")
         annotation = manifest["annotation"]
         self.assertEqual(annotation["software_version"], "116.3")
@@ -249,7 +249,7 @@ class ReferencePreparationTests(unittest.TestCase):
         self.assertCountEqual(observed, ['RETRY\t1\t1\t1073741824\t600000',
                                          'RETRY\t2\t1\t1073741824\t600000'])
         manifest = json.loads((self.bundle / 'bundle.json').read_text())
-        self.assertEqual(manifest['bundle_format_version'], 3)
+        self.assertEqual(manifest['bundle_format_version'], 4)
         self.assertEqual((self.bundle / 'reference.fa').read_text(),
                          '>chr1\nACGTNNNNACGTACGTACGT\n>chr2\nNNTTCCCCAAAAGGGG\n')
         for artifact, checksum in manifest['checksums'].items():
@@ -637,7 +637,7 @@ class ReferencePreparationTests(unittest.TestCase):
 
     def copy_project(self):
         snapshot = self.directory / "pipeline-copy"
-        for directory in ("workflows", "modules", "bin", "conf"):
+        for directory in ("workflows", "modules", "bin", "conf", "assets"):
             shutil.copytree(PROJECT / directory, snapshot / directory)
         for name in ("main.nf", "nextflow.config", "modules.json"):
             shutil.copyfile(PROJECT / name, snapshot / name)

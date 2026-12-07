@@ -181,7 +181,8 @@ workflow PREPARE_REFERENCE_BUNDLE {
         ALIGNMENT_FASTA_MASK.out.fasta.map { _meta, path -> path }, ALIGNMENT_MAPPER_INDEX.out.index.map { _meta, path -> path },
         ALIGNMENT_FASTA_INDEX.out.fai.map { _meta, path -> path },
         ALIGNMENT_SEQUENCE_DICTIONARY_CREATE.out.reference_dict.map { _meta, path -> path },
-        REFERENCE_VALIDATE.out.report, ANNOTATION_PREPARE.out.assets, metadata, versions, file("$repository/bin/package_reference.py"), reference_label
+        REFERENCE_VALIDATE.out.report, ANNOTATION_PREPARE.out.assets, file("$repository/assets/reference/ncbi_gene_to_hgnc.tsv"),
+        metadata, versions, file("$repository/bin/package_reference.py"), reference_label
     )
 
     emit:

@@ -1,5 +1,6 @@
 """Annotation resource preparation through the public Nextflow interface."""
 
+import csv
 import io
 import hashlib
 import json
@@ -134,6 +135,25 @@ class AnnotationPreparationTests(unittest.TestCase):
         for kind in ["annotation_fasta", "vep_cache"]:
             self.assertEqual(manifest["sources"][kind]["verified_checksum"],
                              "sha256:" + manifest["sources"][kind]["sha256"])
+
+    def test_publishes_pinned_offline_gene_identifiers(self):
+        result = self.prepare()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        manifest = json.loads((self.bundle / "bundle.json").read_bytes())
+        path = manifest["annotation"]["ncbi_gene_to_hgnc"]
+        table = self.bundle / path
+        with table.open() as handle:
+            reader = csv.DictReader(handle, delimiter="\t")
+            self.assertEqual(reader.fieldnames, ["ncbi_gene_id", "hgnc_id"])
+            pairs = {(row["ncbi_gene_id"], row["hgnc_id"]) for row in reader}
+        self.assertEqual(len(pairs), 44481)
+        self.assertTrue({("7157", "HGNC:11998"), ("4595", "HGNC:7527"), ("1", "HGNC:5")} <= pairs)
+        source = manifest["sources"]["hgnc_complete_set"]
+        self.assertEqual(source["identity"], {"dataset": "HGNC complete set", "release": "2026-10-06"})
+        self.assertEqual(source["uri"], "https://storage.googleapis.com/public-download-files/"
+                         "hgnc/archive/archive/quarterly/tsv/hgnc_complete_set_2026-10-06.tsv")
+        self.assertEqual(source["sha256"], "8bf6f686e640dbc864a346484626953621b0500d900d26cd085a35c2782d725d")
+        self.assertEqual(manifest["checksums"][path], hashlib.sha256(table.read_bytes()).hexdigest())
 
     def test_records_masks_assembly_gaps_aliases_and_unmatched_contigs(self):
         self.source.write_text(">chr1\nACGTNNACGT\n>chrM\nATGC\n>chrUn_KI270442v1\nAACG\n"

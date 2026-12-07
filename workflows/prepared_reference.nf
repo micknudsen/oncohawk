@@ -9,8 +9,8 @@ def preparedReference(value, verify_checksums) {
     } catch (Exception ignored) {
         error('Reference bundle has malformed bundle.json; rebuild explicitly with --workflow prepare_reference_bundle')
     }
-    if (!(bundle instanceof Map) || bundle.bundle_format_version != 3)
-        error('Unsupported reference-bundle bundle_format_version; expected 3. Rebuild explicitly with --workflow prepare_reference_bundle to include annotation resources')
+    if (!(bundle instanceof Map) || bundle.bundle_format_version != 4)
+        error('Unsupported reference-bundle bundle_format_version; expected 4. Rebuild explicitly with --workflow prepare_reference_bundle to include the offline HGNC mapping')
     def annotation = bundle.annotation
     if (!(annotation instanceof Map) || annotation.software_version != '116.3' ||
         annotation.cache_version != 116 || annotation.species != 'homo_sapiens_refseq' ||
@@ -18,17 +18,18 @@ def preparedReference(value, verify_checksums) {
         error('Reference bundle requires compatible VEP 116.3 / RefSeq cache 116 for human GRCh38; rebuild with --workflow prepare_reference_bundle')
     if (bundle.fasta != 'reference.fa' || bundle.bwamem2_index != 'bwamem2/reference.fa' ||
         bundle.fasta_index != 'reference.fa.fai' || bundle.sequence_dictionary != 'reference.dict')
-        error('Reference-bundle artifact paths do not match bundle_format_version 3')
+        error('Reference-bundle artifact paths do not match bundle_format_version 4')
     if (annotation.fasta != 'annotation/reference.fa' || annotation.fasta_index != 'annotation/reference.fa.fai' ||
         annotation.cache != 'annotation/cache' || annotation.synonyms != 'annotation/chr_synonyms.txt' ||
         annotation.compatibility != 'annotation/compatibility.json' ||
+        annotation.ncbi_gene_to_hgnc != 'annotation/ncbi_gene_to_hgnc.tsv' ||
         !(annotation.refseq_version instanceof String) || !annotation.refseq_version.trim() ||
         !(annotation.mane_version instanceof String) || !annotation.mane_version.trim())
         error('Reference-bundle annotation paths or data versions are malformed; rebuild with --workflow prepare_reference_bundle')
     def artifacts = ['reference.fa', 'reference.fa.fai', 'reference.dict'] + ['.0123', '.amb', '.ann', '.bwt.2bit.64', '.pac']
         .collect { suffix -> "bwamem2/reference.fa${suffix}".toString() }
     artifacts += ['annotation/reference.fa', 'annotation/reference.fa.fai', 'annotation/chr_synonyms.txt',
-                  'annotation/compatibility.json', 'annotation/resource_metadata.json',
+                  'annotation/compatibility.json', 'annotation/resource_metadata.json', annotation.ncbi_gene_to_hgnc,
                   'annotation/cache/homo_sapiens_refseq/116_GRCh38/info.txt']
     if (!(bundle.checksums instanceof Map) || !bundle.checksums.keySet().containsAll(artifacts) ||
         bundle.checksums.any { relative, checksum ->
