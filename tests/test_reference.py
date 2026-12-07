@@ -19,7 +19,7 @@ import time
 import unittest
 from urllib.parse import urlsplit
 
-from annotation_fixture import CACHE, annotation_arguments
+from annotation_fixture import CACHE, HGNC, annotation_arguments
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -288,26 +288,30 @@ class ReferencePreparationTests(unittest.TestCase):
         with self.http_sources() as (base, requests, payloads):
             payloads["/annotation.fa.gz"] = gzip.compress(b">1\nACGTACGTACGTACGTACGT\n>2\nTTTTCCCCAAAAGGGG\n")
             payloads["/refseq-cache.tar.gz"] = CACHE.read_bytes()
+            payloads["/hgnc.tsv"] = HGNC.read_bytes()
             expected = {name: hashlib.sha256(payloads[path]).hexdigest()
                         for name, path in [("annotation_fasta", "/annotation.fa.gz"),
-                                           ("vep_cache", "/refseq-cache.tar.gz")]}
+                                           ("vep_cache", "/refseq-cache.tar.gz"), ("hgnc_complete_set", "/hgnc.tsv")]}
             for destination in ["first", "second"]:
                 self.bundle = self.directory / destination
                 result = self.prepare(
                     "--annotation_fasta", f"{base}/annotation.fa.gz?download=1#annotation",
                     "--vep_cache", f"{base}/refseq-cache.tar.gz?download=1#cache",
+                    "--hgnc_complete_set", f"{base}/hgnc.tsv",
                     "--annotation_fasta_sha256", expected["annotation_fasta"],
                     "--vep_cache_sha256", expected["vep_cache"],
                     "--downloads_dir", str(self.directory / "downloads"))
                 self.assertEqual(result.returncode, 0, result.stdout)
                 self.assert_reference_labels("source.fa.gz", annotation_compressed=True, downloads=[
-                    ("annotation_fasta", "annotation.fa.gz"), ("vep_cache", "refseq-cache.tar.gz")])
+                    ("annotation_fasta", "annotation.fa.gz"), ("vep_cache", "refseq-cache.tar.gz"),
+                    ("hgnc_complete_set", "hgnc.tsv")])
                 manifest = json.loads((self.bundle / "bundle.json").read_text())
                 for kind, digest in expected.items():
                     self.assertEqual(manifest["sources"][kind]["sha256"], digest)
                     self.assertEqual(manifest["sources"][kind]["verified_checksum"], f"sha256:{digest}")
                     self.assertTrue(manifest["sources"][kind]["uri"].startswith(base))
-            self.assertEqual(requests, {"/annotation.fa.gz?download=1": 1, "/refseq-cache.tar.gz?download=1": 1})
+            self.assertEqual(requests, {"/annotation.fa.gz?download=1": 1, "/refseq-cache.tar.gz?download=1": 1,
+                                        "/hgnc.tsv": 1})
 
     def test_reference_label_uses_builtin_fasta_basename(self):
         base = ("https://ftp.ncbi.nlm.nih.gov/genomes/all/GCA/000/001/405/"
@@ -637,7 +641,7 @@ class ReferencePreparationTests(unittest.TestCase):
 
     def copy_project(self):
         snapshot = self.directory / "pipeline-copy"
-        for directory in ("workflows", "modules", "bin", "conf", "assets"):
+        for directory in ("workflows", "modules", "bin", "conf"):
             shutil.copytree(PROJECT / directory, snapshot / directory)
         for name in ("main.nf", "nextflow.config", "modules.json"):
             shutil.copyfile(PROJECT / name, snapshot / name)

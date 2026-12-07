@@ -9,7 +9,6 @@ process REFERENCE_BUNDLE {
     path dict
     path validation
     path annotation
-    path gene_mapping
     val metadata
     val versions
     path packager
@@ -20,6 +19,6 @@ process REFERENCE_BUNDLE {
 
     script:
     """
-    python3 '${packager}' '${fasta}' '${index}' '${fai}' '${dict}' '${validation}' '${annotation}' '${gene_mapping}' '${metadata}' '${versions}'
+    python3 '${packager}' '${fasta}' '${index}' '${fai}' '${dict}' '${validation}' '${annotation}' '${metadata}' '${versions}'
     """
 }

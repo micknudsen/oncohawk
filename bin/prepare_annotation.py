@@ -4,6 +4,7 @@
 import argparse
 import base64
 from collections import Counter
+import csv
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -203,15 +204,39 @@ def extract_cache(archive_path, destination):
     return metadata
 
 
+def write_gene_mapping(source, target):
+    """Project approved HGNC records, retaining all candidates for ambiguous NCBI IDs."""
+    pairs = set()
+    with source.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        if not {"status", "entrez_id", "hgnc_id"} <= set(reader.fieldnames or []):
+            raise ValueError("HGNC complete set must contain status, entrez_id and hgnc_id columns")
+        for row in reader:
+            if row["status"] != "Approved" or row["entrez_id"] == "":
+                continue
+            ncbi, hgnc = row["entrez_id"], row["hgnc_id"]
+            if not re.fullmatch(r"[1-9][0-9]*", ncbi or "") or not re.fullmatch(r"HGNC:[1-9][0-9]*", hgnc or ""):
+                raise ValueError(f"Invalid gene identifier in HGNC complete set at line {reader.line_num}")
+            pairs.add((int(ncbi), hgnc))
+    if not pairs:
+        raise ValueError("HGNC complete set contains no approved NCBI Gene ID mappings")
+    with target.open("w", encoding="utf-8", newline="") as output:
+        writer = csv.writer(output, delimiter="\t", lineterminator="\n")
+        writer.writerow(["ncbi_gene_id", "hgnc_id"])
+        writer.writerows(sorted(pairs))
+
+
 def prepare(source_fasta, masked_fasta, annotation_fasta, annotation_fai,
-            annotation_archive, cache_archive, policy):
+            annotation_archive, cache_archive, hgnc_complete_set, policy):
     sources = {
+        "hgnc_complete_set": source_checksums(hgnc_complete_set, policy["hgnc_complete_set"], "HGNC complete set"),
         "annotation_fasta": source_checksums(annotation_archive, policy["annotation_fasta"], "Annotation FASTA"),
         "vep_cache": source_checksums(cache_archive, policy["vep_cache"], "VEP cache"),
     }
     compatibility = compare_references(source_fasta, masked_fasta, annotation_fasta)
     output = Path("annotation")
     cache_info = extract_cache(cache_archive, output / "cache")
+    write_gene_mapping(hgnc_complete_set, output / "ncbi_gene_to_hgnc.tsv")
     if not cache_info.get("source_refseq"):
         raise ValueError("RefSeq cache metadata must declare its source_refseq data version")
     shutil.copyfile(annotation_fasta, output / "reference.fa")
@@ -236,6 +261,7 @@ def prepare(source_fasta, masked_fasta, annotation_fasta, annotation_fai,
         "fasta_index": "annotation/reference.fa.fai",
         "cache": "annotation/cache",
         "synonyms": "annotation/chr_synonyms.txt",
+        "ncbi_gene_to_hgnc": "annotation/ncbi_gene_to_hgnc.tsv",
         "compatibility": "annotation/compatibility.json",
     }
     (output / "resource_metadata.json").write_text(json.dumps({
@@ -246,13 +272,13 @@ def prepare(source_fasta, masked_fasta, annotation_fasta, annotation_fai,
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("source_fasta", "masked_fasta", "annotation_fasta", "annotation_fai",
-                 "annotation_archive", "cache_archive"):
+                 "annotation_archive", "cache_archive", "hgnc_complete_set"):
         parser.add_argument(name, type=Path)
     parser.add_argument("policy", help="Base64-encoded source checksum policy")
     args = parser.parse_args()
     try:
         prepare(args.source_fasta, args.masked_fasta, args.annotation_fasta, args.annotation_fai,
-                args.annotation_archive, args.cache_archive,
+                args.annotation_archive, args.cache_archive, args.hgnc_complete_set,
                 json.loads(base64.b64decode(args.policy)))
     except (ValueError, OSError, tarfile.TarError) as error:
         parser.exit(1, f"Annotation input error: {error}\n")
