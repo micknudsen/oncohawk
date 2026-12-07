@@ -1131,6 +1131,7 @@ class AlignmentTests(unittest.TestCase):
             (json.dumps(dict(valid, bundle_format_version=1)), "Unsupported knowledge-bundle"),
             (json.dumps(dict(valid, bundle_format="other")), "Unsupported knowledge-bundle"),
             ("[]", "Unsupported knowledge-bundle"),
+            ("1 2", "Knowledge bundle has malformed bundle.json"),
             (json.dumps(dict(valid, genes_sha256="unavailable")), "genes_sha256"),
             ("{", "Knowledge bundle has malformed bundle.json"),
         ]
