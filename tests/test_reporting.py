@@ -18,6 +18,13 @@ from reporting_fixture import FIXTURE_CONTIG, reporting_cache, sample_reads, tp5
 PROJECT = Path(__file__).resolve().parents[1]
 
 
+def update_knowledge_digest(artifact, key):
+    manifest = artifact.parent / "bundle.json"
+    metadata = json.loads(manifest.read_text())
+    metadata[key] = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    manifest.write_text(json.dumps(metadata))
+
+
 class OfflineDocument(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -139,13 +146,14 @@ class ReportingTests(unittest.TestCase):
         document = OfflineDocument()
         document.feed(Path(standalone).read_text())
         self.assertEqual(document.dependencies, [])
+        article = document.finding_rows["chr17:7675088 C>T"]
         headers = ["Caller", "FILTER", "DP", "Ref AD", "Alt AD", "AF"]
-        self.assertEqual(document.table_rows[document.table_rows.index(headers) + 1],
+        self.assertEqual(article[article.index(headers) + 1],
                          [str(evidence[key]) for key in ("caller", "filter", "dp", "ref_ad", "alt_ad", "af")])
         for membership in expected:
             self.assertIn([membership[key] for key in ("disease", "source_group", "citation", "note")], article)
         self.assertIn([select["transcript"], "missense_variant", select["hgvsc"], select["hgvsp"], select["mane"]],
-                      document.table_rows)
+                      article)
         visible = " ".join(document.text)
         for value in ["Case1", "Findings: 1", "Needs review: 0", "Small-variant findings", "Needs review",
                       "chr17:7675088", "C>T", "TP53", "HGNC:11998", *map(str, evidence.values()),
@@ -159,10 +167,7 @@ class ReportingTests(unittest.TestCase):
         table = quoted / "genes.tsv"
         note = expected[0]["note"]
         table.write_text(table.read_text().replace(note, f'"{note}"'))
-        manifest = quoted / "bundle.json"
-        metadata = json.loads(manifest.read_text())
-        metadata["genes_sha256"] = hashlib.sha256(table.read_bytes()).hexdigest()
-        manifest.write_text(json.dumps(metadata))
+        update_knowledge_digest(table, "genes_sha256")
         self.run_workflow(directory, "-resume", "--input", sheet, "--reference_bundle", self.bundle,
                           "--knowledge_bundle", quoted, "--verify_bundle_checksums", "--outdir", "quoted-results")
         reports = directory / "quoted-results/samples/Case1/reports"
@@ -205,10 +210,7 @@ process {
             handle.write("assay\t99\t200\tHGNC:3765\n"
                          "assay\t249\t250\tHGNC:11998\nassay\t249\t250\tHGNC:7132\n"
                          "assay\t299\t350\tHGNC:11998\n")
-        manifest = knowledge / "bundle.json"
-        metadata = json.loads(manifest.read_text())
-        metadata["reporting_regions_sha256"] = hashlib.sha256(bed.read_bytes()).hexdigest()
-        manifest.write_text(json.dumps(metadata))
+        update_knowledge_digest(bed, "reporting_regions_sha256")
         self.run_workflow(directory, "--input", sheet, "--reference_bundle", self.bundle,
                           "--knowledge_bundle", knowledge, "--verify_bundle_checksums", config=config)
 
@@ -223,6 +225,8 @@ process {
         findings, document = outputs("Filters")
         self.assertEqual([(f["pos"], f["alt"], f["evidence"][0]["filter"]) for f in findings],
                          [(320, "G", "PASS"), (310, "C", "weak_evidence")])
+        for finding in findings:
+            self.assertEqual([(g["symbol"], g["hgnc_id"]) for g in finding["genes"]], [("TP53", "HGNC:11998")])
         self.assertEqual(findings[1]["evidence"][0], {"caller": "Mutect2", "filter": "weak_evidence",
                          "dp": None, "ref_ad": None, "alt_ad": None, "af": None})
         visible = " ".join(document.text)
