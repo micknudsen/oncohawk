@@ -98,7 +98,7 @@ class ReportingTests(unittest.TestCase):
         self.assertGreater(len(gene["consequences"]), 1)
         with (PROJECT / "assets/knowledge/genes.tsv").open() as handle:
             expected = [{k: row[k] for k in ("disease", "source_group", "citation", "note")}
-                        for row in csv.DictReader(handle, delimiter="\t") if row["hgnc_id"] == "HGNC:11998"]
+                        for row in csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE) if row["hgnc_id"] == "HGNC:11998"]
         self.assertEqual(gene["memberships"], expected)
         isolated = directory / "copied"
         isolated.mkdir()
