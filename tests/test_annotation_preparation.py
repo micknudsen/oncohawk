@@ -1,7 +1,8 @@
 """Annotation resource preparation through the public Nextflow interface."""
 
-import io
+import csv
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,8 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+
+from annotation_fixture import HGNC, HGNC_ARGUMENTS, HGNC_SHA256
 
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -35,7 +38,7 @@ class AnnotationPreparationTests(unittest.TestCase):
             os.environ.get("NEXTFLOW", "nextflow"), "run", str(PROJECT),
             "--workflow", "prepare_reference_bundle", "-profile", "docker,test",
             "--fasta", str(self.source), "--exclusions_bed", str(self.exclusions),
-            "--annotation_fasta", str(self.annotation), "--vep_cache", str(self.cache),
+            "--annotation_fasta", str(self.annotation), "--vep_cache", str(self.cache), *HGNC_ARGUMENTS,
             "--outdir", str(self.bundle), *arguments,
         ], cwd=self.directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (self.directory / f"preparation-{self.run_count}.log").write_text(result.stdout)
@@ -72,7 +75,8 @@ class AnnotationPreparationTests(unittest.TestCase):
         self.cache = self.directory / "damaged-cache.tar.gz"
         self.cache.write_bytes(b"not an archive")
         for parameter, label in [("annotation_fasta_sha256", "Annotation FASTA"),
-                                 ("vep_cache_sha256", "VEP cache")]:
+                                 ("vep_cache_sha256", "VEP cache"),
+                                 ("hgnc_complete_set_sha256", "HGNC complete set")]:
             with self.subTest(parameter=parameter):
                 result = self.prepare(f"--{parameter}", "0" * 64)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -134,6 +138,24 @@ class AnnotationPreparationTests(unittest.TestCase):
         for kind in ["annotation_fasta", "vep_cache"]:
             self.assertEqual(manifest["sources"][kind]["verified_checksum"],
                              "sha256:" + manifest["sources"][kind]["sha256"])
+
+    def test_publishes_pinned_offline_gene_identifiers(self):
+        result = self.prepare()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        manifest = json.loads((self.bundle / "bundle.json").read_bytes())
+        path = manifest["annotation"]["ncbi_gene_to_hgnc"]
+        table = self.bundle / path
+        with table.open() as handle:
+            reader = csv.DictReader(handle, delimiter="\t")
+            self.assertEqual(reader.fieldnames, ["ncbi_gene_id", "hgnc_id"])
+            pairs = {(row["ncbi_gene_id"], row["hgnc_id"]) for row in reader}
+        self.assertTrue({("7157", "HGNC:11998"), ("4595", "HGNC:7527"), ("1", "HGNC:5")} <= pairs)
+        self.assertEqual({hgnc for ncbi, hgnc in pairs if ncbi == "100874204"}, {"HGNC:40244", "HGNC:55559"})
+        source = manifest["sources"]["hgnc_complete_set"]
+        self.assertEqual(source["uri"], str(HGNC))
+        self.assertEqual(source["sha256"], HGNC_SHA256)
+        self.assertEqual(source["verified_checksum"], "sha256:" + HGNC_SHA256)
+        self.assertEqual(manifest["checksums"][path], hashlib.sha256(table.read_bytes()).hexdigest())
 
     def test_records_masks_assembly_gaps_aliases_and_unmatched_contigs(self):
         self.source.write_text(">chr1\nACGTNNACGT\n>chrM\nATGC\n>chrUn_KI270442v1\nAACG\n"

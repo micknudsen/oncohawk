@@ -27,6 +27,8 @@ Nextflow profile with `-profile` (one dash); `--profile` fails with a correction
 | `--exclusions_bed` | Local exclusions BED or downloadable BED URL. Defaults to the matching NCBI exclusions below. |
 | `--annotation_fasta` | Local unmasked `.fa`/`.fa.gz` or URL; defaults to Ensembl release-116 GRCh38 primary assembly. This is separate from the alignment FASTA. |
 | `--vep_cache` | Local `.tar.gz` or URL containing a genuine compatible human GRCh38 RefSeq-only cache 116. |
+| `--hgnc_complete_set` | HGNC complete set TSV path or URL. Defaults to the quarterly archive dated 2026-10-06. |
+| `--hgnc_complete_set_sha256` | Expected SHA-256 of the source TSV. Defaults to the pinned archive digest, including for a local copy or mirror. A different source requires its own digest. |
 | `--annotation_fasta_sha256`, `--vep_cache_sha256` | Expected SHA256 for custom annotation sources; hashes cover original compressed bytes. Official source checksums are fixed. |
 | `--annotation_fasta_identity`, `--vep_cache_identity` | Optional dataset/release/assembly identity objects for custom sources, following the existing source-identity rules. RefSeq versions come from cache metadata; MANE provenance comes separately from pinned matching-release core metadata. |
 | `--outdir` | New directory for the completed bundle; default `reference`. Choose a fresh destination for each bundle. |
@@ -174,13 +176,22 @@ reference/
 │   ├── reference.fa
 │   ├── reference.fa.fai
 │   ├── chr_synonyms.txt
+│   ├── ncbi_gene_to_hgnc.tsv
 │   ├── compatibility.json
 │   ├── resource_metadata.json
 │   └── cache/homo_sapiens_refseq/116_GRCh38/...
 └── bundle.json
 ```
 
-`bundle.json` starts with `bundle_format_version: 3`, identifying the format of the entire reference bundle, followed by relative `fasta`, `fasta_index`, `sequence_dictionary`, and `bwamem2_index` paths, SHA256 artifact checksums, source URIs and checksums under `sources.fasta`, `sources.exclusions_bed`, `sources.annotation_fasta`, and `sources.vep_cache`, sequence lengths, omitted BED entries, tool/module versions, and workflow identity/source hashes. Source hashes use repository-relative paths and cover reference-preparation sources and shared files used by preparation, including the root dispatcher and configuration. Analysis-only and knowledge-only workflow/configuration sources are excluded; changing them does not change the reference source-hash inventory or values. The module inventory records only reference modules, so analysis-only module-pin changes do not change reference source identity; the mixed `modules.json` file is not hashed wholesale. The repository commit is recorded separately. Format 1 and 2 bundles must be rebuilt explicitly; no legacy conversion is provided. The FASTA index and dictionary derive from the masked FASTA, and the dictionary uses the portable `reference.fa` URI. The bwa-mem2 index path is a prefix; all five index files accompany it. Keep the manifest and artifacts together when moving a bundle. A process failure is a failed preparation, not a completed bundle; inspect the Nextflow task log before retrying into a new output destination.
+`bundle.json` starts with `bundle_format_version: 4`, identifying the format of the entire reference bundle, followed by relative `fasta`, `fasta_index`, `sequence_dictionary`, and `bwamem2_index` paths, SHA256 artifact checksums, source URIs and checksums under `sources.fasta`, `sources.exclusions_bed`, `sources.annotation_fasta`, `sources.vep_cache`, and `sources.hgnc_complete_set`, sequence lengths, omitted BED entries, tool/module versions, and workflow identity/source hashes. Source hashes use repository-relative paths and cover reference-preparation sources and shared files used by preparation, including the root dispatcher and configuration. Analysis-only and knowledge-only workflow/configuration sources are excluded; changing them does not change the reference source-hash inventory or values. The module inventory records only reference modules, so analysis-only module-pin changes do not change reference source identity; the mixed `modules.json` file is not hashed wholesale. The repository commit is recorded separately. Rebuild format 1–3 bundles with `--workflow prepare_reference_bundle`. The FASTA index and dictionary derive from the masked FASTA, and the dictionary uses the portable `reference.fa` URI. The bwa-mem2 index path is a prefix; all five index files accompany it. Keep the manifest and artifacts together when moving a bundle. A process failure is a failed preparation, not a completed bundle; inspect the Nextflow task log before retrying into a new output destination.
+
+## Offline gene identifiers
+
+The tab-separated `annotation/ncbi_gene_to_hgnc.tsv` has two columns, `ncbi_gene_id` and `hgnc_id`. It includes every approved record with a populated `entrez_id` in the HGNC complete set dated 2026-10-06. For example, NCBI Gene ID 7157 maps to HGNC:11998 (TP53). Two NCBI IDs have multiple HGNC records. Each candidate has its own row, so consumers can distinguish ambiguous and unique matches. [HGNC quarterly source](https://storage.googleapis.com/public-download-files/hgnc/archive/archive/quarterly/tsv/hgnc_complete_set_2026-10-06.tsv)
+
+Reference preparation acquires the dated source through the persistent download store and verifies its SHA-256 (`8bf6f686e640dbc864a346484626953621b0500d900d26cd085a35c2782d725d`). A local copy can be supplied for offline preparation. The annotation preparation task selects distinct `entrez_id` and `hgnc_id` pairs from the eligible records, orders them by numeric NCBI Gene ID then HGNC ID text, and writes the two columns with LF line endings. The pinned source yields 44,481 pairs with SHA-256 `3bb2371f097c49d6d2e2ff1956e3ae35f10bb6bb169a176c9a587b1bbc2c0b40`.
+
+The manifest records the input URI, identity and verified source digest under `sources.hgnc_complete_set`. It identifies the generated table under `annotation.ncbi_gene_to_hgnc` and records its SHA-256 in `checksums`. Consumers use the prepared table offline and check its contents when `--verify_bundle_checksums` is enabled.
 
 ## Annotation resources and compatibility
 
@@ -194,4 +205,4 @@ An `N` in either original FASTA denotes an unknown assembly base. The compatibil
 
 The annotation FASTA index is built once during preparation, and all cache files and annotation assets receive SHA256 entries. Paths in the manifest remain portable. Sample processing uses these existing resources and does not rebuild their indexes. Default analysis validates metadata, paths, and file inventory without reading the full FASTA/cache contents; `--verify_bundle_checksums` verifies all artifact bytes before reads are processed, including on resume.
 
-All four remote sources use the same persistent download-store integrity checks, proxy handling, and trusted-CA configuration. A new bundle can reuse verified source downloads independently of Nextflow work-directory reuse. This does not promise that every alignment-index task will be reused after a bundle or pipeline update. Large resource validation and publication still require I/O and disk space; the cache archive and extracted cache are separate disk requirements.
+All five remote sources use the same persistent download-store integrity checks, proxy handling, and trusted-CA configuration. A new bundle can reuse verified source downloads independently of Nextflow work-directory reuse. This does not promise that every alignment-index task will be reused after a bundle or pipeline update. Large resource validation and publication still require I/O and disk space; the cache archive and extracted cache are separate disk requirements.

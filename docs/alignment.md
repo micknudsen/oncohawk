@@ -68,7 +68,7 @@ nextflow run . -profile docker,test \
   --outdir /path/to/new-results
 ```
 
-`--reference_bundle` points to the directory containing format-3 `bundle.json`, `reference.fa`, `reference.fa.fai`, `reference.dict`, the bwa-mem2 indexes, and the prepared `annotation/` subtree. `--outdir` must be a fresh output directory. The Docker profile selects `linux/amd64` containers, including on Apple Silicon; the test profile limits local execution to two CPUs and 4 GiB total task memory. Use compact references locally and full-human-reference inputs on the production cluster.
+`--reference_bundle` points to the directory containing format-4 `bundle.json`, `reference.fa`, `reference.fa.fai`, `reference.dict`, the bwa-mem2 indexes, and the prepared `annotation/` subtree. `--outdir` must be a fresh output directory. The Docker profile selects `linux/amd64` containers, including on Apple Silicon; the test profile limits local execution to two CPUs and 4 GiB total task memory. Use compact references locally and full-human-reference inputs on the production cluster.
 
 Analysis accepts only `workflow`, `input`, `reference_bundle`,
 `verify_bundle_checksums`, and `outdir` as pipeline parameter names. Unsupported
@@ -79,7 +79,7 @@ parameter/configuration files and previously ignored custom parameters. Use
 correction. Existing output-directory protection can report an error first.
 
 Before processing reads, alignment validates the bundle manifest's structure,
-supported format version 3, artifact paths, and required checksum entries. It
+supported format version 4, artifact paths, and required checksum entries. It
 checks that the alignment artifacts and all annotation artifacts, including the complete declared RefSeq-cache file inventory, exist as regular files. Software/cache identity and annotation paths are required; older bundles must be rebuilt explicitly. Normal
 startup does not read artifact contents or calculate checksums. Sample-sheet and
 FASTQ path checks also complete before Cutadapt submission; they do not validate

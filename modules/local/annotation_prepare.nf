@@ -9,6 +9,7 @@ process ANNOTATION_PREPARE {
     path annotation_fai, stageAs: 'annotation_source.fa.fai'
     path annotation_archive, stageAs: 'annotation_source'
     path cache_archive, stageAs: 'cache.tar.gz'
+    path hgnc_complete_set, stageAs: 'hgnc.tsv'
     val policy
     path preparer
     val reference_label
@@ -19,6 +20,6 @@ process ANNOTATION_PREPARE {
     script:
     """
     python3 prepare_annotation.py alignment_source.fa alignment_masked.fa annotation_source.fa \\
-        annotation_source.fa.fai annotation_source cache.tar.gz '${policy}'
+        annotation_source.fa.fai annotation_source cache.tar.gz hgnc.tsv '${policy}'
     """
 }

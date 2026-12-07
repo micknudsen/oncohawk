@@ -21,7 +21,7 @@ class WorkflowDispatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             bundle = Path(directory) / "old-bundle"
             bundle.mkdir()
-            (bundle / "bundle.json").write_text(json.dumps({"bundle_format_version": 2}))
+            (bundle / "bundle.json").write_text(json.dumps({"bundle_format_version": 3}))
             result = self.run_workflow(directory, ["--input", "missing.csv",
                                                    "--reference_bundle", str(bundle)])
             self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -37,7 +37,7 @@ class WorkflowDispatchTests(unittest.TestCase):
                 bundle = Path(directory) / "bundle"
                 bundle.mkdir()
                 (bundle / "bundle.json").write_text(json.dumps({
-                    "bundle_format_version": 3, "annotation": annotation,
+                    "bundle_format_version": 4, "annotation": annotation,
                 }))
                 result = self.run_workflow(directory, ["--input", "missing.csv",
                                                        "--reference_bundle", str(bundle)])
@@ -167,7 +167,7 @@ class WorkflowDispatchTests(unittest.TestCase):
             root = Path(directory)
             reference = root / "reference"
             reference.mkdir()
-            (reference / "bundle.json").write_text('{"bundle_format_version": 3}')
+            (reference / "bundle.json").write_text('{"bundle_format_version": 4}')
             result = self.run_workflow(directory, ["--workflow", "prepare_knowledge_bundle",
                                                    "--reference_bundle", "reference", "--outdir", "review",
                                                    "-profile", "docker,test"])

@@ -46,5 +46,5 @@ metadata.update({
 })
 for key, checksums in report["sources"].items():
     metadata["sources"][key].update(checksums)
-manifest = {"bundle_format_version": 3, **metadata}
+manifest = {"bundle_format_version": 4, **metadata}
 (bundle / "bundle.json").write_text(json.dumps(manifest, indent=2) + "\n")

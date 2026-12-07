@@ -69,12 +69,18 @@ workflow PREPARE_REFERENCE_BUNDLE {
     ensembl_base = 'https://ftp.ensembl.org/pub/release-116/'
     official_annotation = params.annotation_fasta == ensembl_base + 'fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.primary_assembly.fa.gz'
     official_cache = params.vep_cache == ensembl_base + 'variation/indexed_vep_cache/homo_sapiens_refseq_vep_116_GRCh38.tar.gz'
+    official_hgnc = params.hgnc_complete_set == 'https://storage.googleapis.com/public-download-files/hgnc/archive/archive/quarterly/tsv/hgnc_complete_set_2026-10-06.tsv'
+    hgnc_pin = '8bf6f686e640dbc864a346484626953621b0500d900d26cd085a35c2782d725d'
+    hgnc_sha256 = params.hgnc_complete_set_sha256?.toString()?.toLowerCase() ?: hgnc_pin
+    if (!(hgnc_sha256 ==~ /[0-9a-f]{64}/) || (official_hgnc && hgnc_sha256 != hgnc_pin))
+        error('HGNC complete set requires a SHA-256 digest; the official archive checksum is fixed')
     reference_label = referenceLabel(params.fasta)
     checksums = [
         fasta: [md5: official_fasta ? 'a08035b6a6e31780e96a34008ff21bd6' : null, sha256: params.fasta_sha256],
         exclusions_bed: [md5: official_exclusions_bed ? 'bf5c011e0342f355422144eb3547b5d0' : null, sha256: params.exclusions_bed_sha256],
         annotation_fasta: [sha256: official_annotation ? 'd8c3af0094a7bba6125763bad779ec18a81483c739c6ed122094bdf86c187b92' : params.annotation_fasta_sha256],
-        vep_cache: [sha256: official_cache ? '0427dd48d05d15be2486ceffff047be8153ea5e7b65391918d25efcb054f7f77' : params.vep_cache_sha256]
+        vep_cache: [sha256: official_cache ? '0427dd48d05d15be2486ceffff047be8153ea5e7b65391918d25efcb054f7f77' : params.vep_cache_sha256],
+        hgnc_complete_set: [sha256: hgnc_sha256]
     ]
     if (official_annotation && params.annotation_fasta_sha256 &&
         params.annotation_fasta_sha256.toString().toLowerCase() != checksums.annotation_fasta.sha256)
@@ -93,8 +99,11 @@ workflow PREPARE_REFERENCE_BUNDLE {
         identities.annotation_fasta = [dataset: 'Ensembl unmasked primary assembly', release: '116', assembly: 'GRCh38']
     if (official_cache)
         identities.vep_cache = [dataset: 'Ensembl RefSeq-only VEP cache', release: '116', assembly: 'GRCh38']
+    identities.hgnc_complete_set = hgnc_sha256 == hgnc_pin ?
+        [dataset: 'HGNC complete set', release: '2026-10-06'] : [dataset: 'Custom HGNC complete set']
     sources = [fasta: params.fasta.toString(), exclusions_bed: params.exclusions_bed.toString(),
-               annotation_fasta: params.annotation_fasta.toString(), vep_cache: params.vep_cache.toString()]
+               annotation_fasta: params.annotation_fasta.toString(), vep_cache: params.vep_cache.toString(),
+               hgnc_complete_set: params.hgnc_complete_set.toString()]
     remote = sources.findAll { _kind, uri -> uri ==~ /(?i)^(https?|ftp):\/\/.*/ }
     local = sources.findAll { kind, _uri -> !remote.containsKey(kind) }
     if (local.any { _kind, uri -> uri ==~ /(?i)^(?!file:)[a-z][a-z0-9+.-]*:\/\/.*/ })
@@ -122,6 +131,7 @@ workflow PREPARE_REFERENCE_BUNDLE {
     exclusions_bed = acquired.filter { kind, _path -> kind == 'exclusions_bed' }.map { _kind, path -> path }
     annotation_archive = acquired.filter { kind, _path -> kind == 'annotation_fasta' }.map { _kind, path -> path }
     cache_archive = acquired.filter { kind, _path -> kind == 'vep_cache' }.map { _kind, path -> path }
+    hgnc_complete_set = acquired.filter { kind, _path -> kind == 'hgnc_complete_set' }.map { _kind, path -> path }
     annotation_inputs = annotation_archive.branch { path ->
         compressed: path.name.endsWith('.gz')
         plain: true
@@ -144,7 +154,7 @@ workflow PREPARE_REFERENCE_BUNDLE {
     ANNOTATION_PREPARE(
         REFERENCE_VALIDATE.out.fasta, ALIGNMENT_FASTA_MASK.out.fasta.map { _meta, path -> path },
         annotation_fasta, ANNOTATION_FASTA_INDEX.out.fai.map { _meta, path -> path },
-        annotation_archive, cache_archive, policy,
+        annotation_archive, cache_archive, hgnc_complete_set, policy,
         [file("$repository/bin/prepare_annotation.py"), file("$repository/bin/validate_reference.py")], reference_label
     )
     ALIGNMENT_MAPPER_INDEX(ALIGNMENT_FASTA_MASK.out.fasta)

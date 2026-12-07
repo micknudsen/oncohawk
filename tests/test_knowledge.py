@@ -84,6 +84,19 @@ class KnowledgePreparationTests(unittest.TestCase):
             for term in terms:
                 self.assertIn(term, by_gene[membership]["note"], membership)
 
+    def test_requires_a_checksum_inventory_entry_for_the_offline_mapping(self):
+        reference = self.directory / "mapping-reference"
+        shutil.copytree(self.directory / "reference", reference)
+        manifest_path = reference / "bundle.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        del manifest["checksums"][manifest["annotation"]["ncbi_gene_to_hgnc"]]
+        manifest_path.write_text(json.dumps(manifest))
+
+        result = self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", str(reference),
+                                   "--outdir", "uninventoried-mapping")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Reference bundle must checksum", result.stdout)
+
     def test_reference_artifact_checksums_are_opt_in(self):
         damaged = self.directory / "damaged-reference"
         shutil.copytree(self.directory / "reference", damaged)

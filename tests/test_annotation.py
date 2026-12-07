@@ -13,6 +13,8 @@ import subprocess
 import tempfile
 import unittest
 
+from annotation_fixture import HGNC_ARGUMENTS
+
 
 PROJECT = Path(__file__).resolve().parents[1]
 DATA = PROJECT / "tests/data/vep116"
@@ -58,7 +60,7 @@ class AnnotationTests(unittest.TestCase):
             "--workflow", "prepare_reference_bundle", "-profile", "docker,test",
             "--fasta", str(source), "--exclusions_bed", str(bed),
             "--annotation_fasta", str(DATA / "annotation.fa.gz"),
-            "--vep_cache", str(DATA / "refseq-cache.tar.gz"), "--outdir", str(cls.bundle),
+            "--vep_cache", str(DATA / "refseq-cache.tar.gz"), *HGNC_ARGUMENTS, "--outdir", str(cls.bundle),
         ], cwd=cls.root, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (cls.root / "preparation.log").write_text(result.stdout)
         if result.returncode:
@@ -341,7 +343,7 @@ class AnnotationTests(unittest.TestCase):
             "--workflow", "prepare_reference_bundle", "-profile", "docker,test",
             "--fasta", str(self.source), "--exclusions_bed", str(bed),
             "--annotation_fasta", str(annotation),
-            "--vep_cache", str(DATA / "refseq-cache.tar.gz"), "--outdir", str(bundle),
+            "--vep_cache", str(DATA / "refseq-cache.tar.gz"), *HGNC_ARGUMENTS, "--outdir", str(bundle),
         ], cwd=self.directory, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         (self.directory / "masked-annotation-preparation.log").write_text(result.stdout)
         self.assertEqual(result.returncode, 0, result.stdout)

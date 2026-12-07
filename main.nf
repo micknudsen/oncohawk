@@ -10,7 +10,7 @@ workflow {
         prepare_reference_bundle: ['fasta', 'exclusions_bed', 'downloads_dir', 'download_ca_bundle',
             'fasta_sha256', 'exclusions_bed_sha256', 'fasta_identity', 'exclusions_bed_identity',
             'annotation_fasta', 'vep_cache', 'annotation_fasta_sha256', 'vep_cache_sha256',
-            'annotation_fasta_identity', 'vep_cache_identity'],
+            'annotation_fasta_identity', 'vep_cache_identity', 'hgnc_complete_set', 'hgnc_complete_set_sha256'],
     ]
     if (!workflow_parameters.containsKey(params.workflow))
         error("Unknown workflow '${params.workflow}'; choose oncohawk, prepare_reference_bundle or prepare_knowledge_bundle")

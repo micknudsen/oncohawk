@@ -5,6 +5,12 @@ from pathlib import Path
 
 CACHE = Path(__file__).parent / "data/vep116/refseq-cache.tar.gz"
 
+# Four original columns from the HGNC quarterly archive dated 2026-10-06:
+# the 40 curated HGNC IDs, plus example genes including an ambiguous NCBI ID.
+HGNC = Path(__file__).parent / "data/hgnc-complete-set-excerpt.tsv"
+HGNC_SHA256 = "c4a2340d58efe0e9a7ad8a6341df959b40cad6fdc6b2f235311391d442a44344"
+HGNC_ARGUMENTS = ["--hgnc_complete_set", str(HGNC), "--hgnc_complete_set_sha256", HGNC_SHA256]
+
 
 def annotation_arguments(directory, source):
     """Keep the original unmasked bases, with Ensembl primary-contig names."""
@@ -18,4 +24,4 @@ def annotation_arguments(directory, source):
         lines.append(line)
     fasta = Path(directory) / "annotation.fa"
     fasta.write_text("\n".join(lines) + "\n")
-    return ["--annotation_fasta", str(fasta), "--vep_cache", str(CACHE)]
+    return ["--annotation_fasta", str(fasta), "--vep_cache", str(CACHE), *HGNC_ARGUMENTS]
