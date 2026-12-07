@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 import unittest
 
-from annotation_fixture import annotation_arguments
+from annotation_fixture import HGNC_ARGUMENTS, annotation_arguments
 from knowledge_expectations import EXPECTED_GROUPS
 from reporting_fixture import reporting_cache, tp53_sequence
 
@@ -125,6 +125,19 @@ class KnowledgePreparationTests(unittest.TestCase):
         self.assertIn("No usable RefSeq reporting region for HGNC:11998", result.stdout)
         self.assertFalse((self.directory / "missing-target-knowledge").exists())
 
+    def test_cache_synonyms_resolve_the_annotation_contig_name(self):
+        fasta = self.directory / "reference-input.fa"
+        result = self.run_workflow("prepare_reference_bundle", "--outdir", "same-name-reference",
+                                   "--fasta", str(fasta), "--annotation_fasta", str(fasta),
+                                   "--exclusions_bed", str(self.directory / "mask.bed"),
+                                   "--vep_cache", str(self.directory / "reporting-cache.tar.gz"), *HGNC_ARGUMENTS)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        result = self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", "same-name-reference",
+                                   "--outdir", "same-name-knowledge")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        bed = self.directory / "same-name-knowledge/reporting_regions.bed"
+        self.assertIn("chr17\t7668420\t7687490\tHGNC:11998", bed.read_text().splitlines())
+
     def test_reference_artifact_checksums_are_opt_in(self):
         damaged = self.directory / "damaged-reference"
         shutil.copytree(self.directory / "reference", damaged)
@@ -152,13 +165,37 @@ class KnowledgePreparationTests(unittest.TestCase):
         self.assertIn("Reference-bundle artifact missing: reference.fa", result.stdout)
         self.assertFalse((self.directory / "missing-artifact").exists())
 
-    def test_damaged_shipped_table_fails_before_publication(self):
-        snapshot = self.directory / "damaged-checkout"
+    def checkout_table(self, snapshot):
         table = snapshot / "assets/knowledge/genes.tsv"
         table.parent.mkdir(parents=True)
         for name in ["bin", "modules", "workflows", "conf", "main.nf", "nextflow.config"]:
             (snapshot / name).symlink_to(PROJECT / name)
-        rows = (PROJECT / "assets/knowledge/genes.tsv").read_text().splitlines()
+        shutil.copyfile(PROJECT / "assets/knowledge/genes.tsv", table)
+        return table
+
+    def test_resume_publishes_the_current_reviewed_table(self):
+        snapshot = self.directory / "resumed-checkout"
+        table = self.checkout_table(snapshot)
+        result = self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", "reference",
+                                   "--outdir", "original-knowledge", project=snapshot)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        before = table.stat()
+        revised = table.read_bytes().replace(b"ELN 2022", b"ELN 2023")
+        self.assertNotEqual(revised, table.read_bytes())
+        table.write_bytes(revised)
+        os.utime(table, ns=(before.st_atime_ns, before.st_mtime_ns))
+        result = self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", "reference",
+                                   "--outdir", "resumed-knowledge", "-resume", project=snapshot)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        output = self.directory / "resumed-knowledge"
+        self.assertEqual((output / "genes.tsv").read_bytes(), revised)
+        self.assertEqual(json.loads((output / "bundle.json").read_bytes())["genes_sha256"],
+                         hashlib.sha256(revised).hexdigest())
+
+    def test_damaged_shipped_table_fails_before_publication(self):
+        snapshot = self.directory / "damaged-checkout"
+        table = self.checkout_table(snapshot)
+        rows = table.read_text().splitlines()
         rows[2] = rows[1]
         table.write_text("\n".join(rows) + "\n")
         result = self.run_workflow("prepare_knowledge_bundle", "--reference_bundle", "reference",

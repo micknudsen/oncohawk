@@ -4,6 +4,7 @@ import gzip
 from pathlib import Path
 
 CACHE = Path(__file__).parent / "data/vep116/refseq-cache.tar.gz"
+VEP_IMAGE = "community.wave.seqera.io/library/ensembl-vep_perl-math-cdf_htslib_gzip_tar:43f77a48cc79bf38"
 
 # Four original columns from the HGNC quarterly archive dated 2026-10-06:
 # the 40 curated HGNC IDs, plus example genes including an ambiguous NCBI ID.

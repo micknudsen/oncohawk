@@ -3,6 +3,7 @@ process KNOWLEDGE_BUNDLE_ASSEMBLE {
 
     input:
     path table, stageAs: 'reviewed.tsv'
+    val table_sha256
     val manifest_sha256
     path cache_dir, stageAs: 'cache'
     path compatibility, stageAs: 'compatibility.json'
@@ -15,6 +16,6 @@ process KNOWLEDGE_BUNDLE_ASSEMBLE {
 
     script:
     """
-    python3 '${packager}' '${table}' '${manifest_sha256}' '${cache_dir}' '${compatibility}' '${mapping}' '${reader}'
+    python3 '${packager}' '${table}' '${table_sha256}' '${manifest_sha256}' '${cache_dir}' '${compatibility}' '${mapping}' '${reader}'
     """
 }

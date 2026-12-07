@@ -39,19 +39,36 @@ def validate_table(data):
     return targets
 
 
+def paired_cache_contigs(cache, compatibility):
+    assembly = {row["annotation"]: (row["alignment"], row["length"])
+                for row in json.loads(compatibility.read_bytes())["contigs"]}
+    synonyms = defaultdict(set)
+    synonym_file = cache / "chr_synonyms.txt"
+    if synonym_file.is_file():
+        for line in synonym_file.read_text().splitlines():
+            names = line.split()
+            for name in names:
+                synonyms[name].update(names)
+    paired = {}
+    for path in cache.iterdir():
+        if path.is_dir():
+            matches = ({path.name} | synonyms[path.name]) & assembly.keys()
+            if len(matches) > 1:
+                sys.exit(f"Ambiguous RefSeq cache contig {path.name}: {sorted(matches)}")
+            if matches:
+                paired[path.name] = assembly[matches.pop()]
+    return paired
+
+
 def reporting_regions(targets, cache, compatibility, mapping, reader):
-    contigs = {row["annotation"]: (row["alignment"], row["length"])
-               for row in json.loads(compatibility.read_bytes())["contigs"]}
+    contigs = paired_cache_contigs(cache, compatibility)
     candidates = defaultdict(set)
     with mapping.open(encoding="utf-8", newline="") as handle:
         for row in csv.DictReader(handle, delimiter="\t"):
             candidates[row["ncbi_gene_id"]].add(row["hgnc_id"])
 
     spans = defaultdict(set)
-    cache_release = cache / "homo_sapiens_refseq/116_GRCh38"
-    # Select only cache directories corresponding to paired assembly contigs.
-    chromosomes = sorted(path.name for path in cache_release.iterdir() if path.is_dir() and path.name in contigs)
-    command = ["perl", reader, cache_release, *chromosomes]
+    command = ["perl", reader, cache, *sorted(contigs)]
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as process:
         for line in process.stdout:
             contig, start, end, ncbi, supplied = line.rstrip("\n").split("\t")
@@ -87,14 +104,16 @@ def reporting_regions(targets, cache, compatibility, mapping, reader):
     return "".join(f"{chrom}\t{start}\t{end}\t{gene}\n" for chrom, start, end, gene in sorted(regions)).encode("utf-8")
 
 
-table, manifest_sha256, *inputs = sys.argv[1:]
+table, table_sha256, manifest_sha256, *inputs = sys.argv[1:]
 cache, compatibility, mapping, reader = map(Path, inputs)
 data = Path(table).read_bytes()
+if hashlib.sha256(data).hexdigest() != table_sha256:
+    sys.exit("Reviewed gene table changed during knowledge preparation")
 bed = reporting_regions(validate_table(data), cache, compatibility, mapping, reader)
 manifest = {
     "bundle_format": "oncohawk_knowledge_bundle",
     "bundle_format_version": 2,
-    "genes_sha256": hashlib.sha256(data).hexdigest(),
+    "genes_sha256": table_sha256,
     "reporting_regions_sha256": hashlib.sha256(bed).hexdigest(),
     "reference_manifest_sha256": manifest_sha256,
 }

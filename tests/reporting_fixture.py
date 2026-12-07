@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 
-from annotation_fixture import CACHE, HGNC
+from annotation_fixture import CACHE, HGNC, VEP_IMAGE
 from knowledge_expectations import EXPECTED_GROUPS
 
 
@@ -35,10 +35,10 @@ def reporting_cache(directory, include_tp53=True):
                 transcripts.append({"stable_id": f"{kind}_{len(transcripts) + 1}.1",
                                     "_gene_stable_id": row["entrez_id"], "start": start, "end": end})
     # Serialize the small fixture in the same portable Storable format as VEP.
-    # The pinned knowledge-preparation image already provides Perl and Storable.
+    # Use the same image as the native VEP fixture checks.
     serialize = "local $/; nstore_fd(decode_json(<STDIN>), \\*STDOUT) or die $!"
     binary = subprocess.run(["docker", "run", "--rm", "-i", "--network=none", "--platform=linux/amd64",
-                             "python@sha256:a5bab0ff300f91231c2e68bf73a8a8d60762ac39ce1c50eaf6803e4c38a9062b",
+                             VEP_IMAGE,
                              "perl", "-MJSON::PP", "-MStorable=nstore_fd", "-e", serialize],
                             input=json.dumps({"fixture": transcripts}).encode(), capture_output=True, check=True).stdout
     block = gzip.compress(binary, mtime=0)

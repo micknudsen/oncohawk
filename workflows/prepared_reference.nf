@@ -61,6 +61,6 @@ def preparedReference(value, verify_checksums) {
     return [manifest: manifest, alignment_fasta: root.resolve('reference.fa'), bwamem2: root.resolve('bwamem2'),
             alignment_fai: root.resolve('reference.fa.fai'), alignment_dictionary: root.resolve('reference.dict'),
             annotation_fasta: root.resolve('annotation/reference.fa'), annotation_fai: root.resolve('annotation/reference.fa.fai'),
-            annotation_cache: root.resolve(annotation.cache), annotation_synonyms: root.resolve(annotation.synonyms),
+            annotation_cache: root.resolve(annotation.cache), annotation_cache_release: cache, annotation_synonyms: root.resolve(annotation.synonyms),
             annotation_compatibility: root.resolve(annotation.compatibility), gene_mapping: root.resolve(annotation.ncbi_gene_to_hgnc)]
 }
