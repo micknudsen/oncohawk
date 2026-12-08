@@ -1,0 +1,20 @@
+##fileformat=VCFv4.2
+##source=OncohawkSyntheticReportFixture
+##contig=<ID=assay,length=400>
+##FILTER=<ID=weak_evidence,Description="Synthetic filter">
+##FILTER=<ID=strand_bias,Description="Synthetic filter">
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Tumor depth">
+##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">
+##FORMAT=<ID=AF,Number=A,Type=Float,Description="Allele fractions">
+##INFO=<ID=CSQ,Number=.,Type=String,Description="Synthetic consequences. Format: Allele|Consequence|Gene|Feature|HGNC_ID|HGVSc|HGVSp|MANE_SELECT|MANE_PLUS_CLINICAL|ALLELE_NUM">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	Alleles
+assay	97	.	AAAAA	A	.	PASS	CSQ=-|intron_variant|2322|NM_900001.1|3765|||||1	GT	0/1
+assay	98	.	A	AT	.	PASS	CSQ=T|intron_variant|2322|NM_900001.1|3765|||||1	GT	0/1
+assay	99	.	A	AC	.	PASS	CSQ=C|intron_variant|2322|NM_900001.1|3765|||||1	GT	0/1
+assay	99	.	A	C	.	PASS	CSQ=C|intron_variant|2322|NM_900001.1|3765|||||1	GT	0/1
+assay	100	.	A	G	.	PASS	CSQ=G|intron_variant|2322|NM_900001.1|3765|||||1	GT	0/1
+assay	200	.	AA	A,ATA	.	PASS	CSQ=-|intron_variant|2322|NM_900001.1|3765|||||1,T|intron_variant|2322|NM_900001.1|3765|||||2	GT	1/2
+assay	200	.	A	C	.	PASS	CSQ=C|intron_variant|2322|NM_900001.1|3765|||||1	GT	0/1
+assay	201	.	A	C	.	PASS	CSQ=C|intron_variant|2322|NM_900001.1|3765|||||1	GT	0/1
+assay	250	.	A	C,G	.	strand_bias;weak_evidence	CSQ=C|synonymous_variant|7157|NM_900002.1||||||1,C|synonymous_variant|4297|NM_900004.1|7132|||||1,C|synonymous_variant|7157|NM_900003.2||||NM_900003.2||1,G|missense_variant|7157|NM_900002.1||||||2,G|missense_variant|4297|NM_900004.1|7132|||||2,G|missense_variant|7157|NM_900003.2||||NM_900003.2||2	GT:DP:AD:AF	1/2:107:80,15,5:0.14,0.047
