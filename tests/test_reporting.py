@@ -34,7 +34,7 @@ class OfflineDocument(HTMLParser):
         self.cell = None
         self.heading = None
         self.article_rows = None
-        self.finding_rows = {}
+        self.rows_by_article = {}
 
     def handle_starttag(self, tag, attrs):
         if tag in {"script", "link", "img", "iframe", "object", "embed", "base"}:
@@ -51,7 +51,7 @@ class OfflineDocument(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "h3":
             self.article_rows = []
-            self.finding_rows["".join(self.heading)] = self.article_rows
+            self.rows_by_article["".join(self.heading)] = self.article_rows
             self.heading = None
         if tag == "article":
             self.article_rows = None
@@ -146,7 +146,7 @@ class ReportingTests(unittest.TestCase):
         document = OfflineDocument()
         document.feed(Path(standalone).read_text())
         self.assertEqual(document.dependencies, [])
-        article = document.finding_rows["chr17:7675088 C>T"]
+        article = document.rows_by_article["chr17:7675088 C>T"]
         headers = ["Caller", "FILTER", "DP", "Ref AD", "Alt AD", "AF"]
         self.assertEqual(article[article.index(headers) + 1],
                          [str(evidence[key]) for key in ("caller", "filter", "dp", "ref_ad", "alt_ad", "af")])
@@ -262,8 +262,11 @@ process {
             self.assertIn(value, findings)
         for value in ("assay:250 A>C", "assay:250 A>T", "KMT2A", "HGNC:7132", "TP53", "HGNC:11998", item["reason"]):
             self.assertIn(value, review)
-        self.assertIn(["NM_900002.1", "7157", "11998", "TP53"], document.table_rows)
-        self.assertIn(["NM_900004.1", ".", ".", "KMT2A"], document.table_rows)
+        identifiers = document.rows_by_article["KMT2A (HGNC:7132) at assay:250 A>C"]
+        self.assertIn(["NM_900002.1", "7157", "11998", "TP53"], identifiers)
+        self.assertIn(["NM_900004.1", ".", ".", "KMT2A"], identifiers)
+        for target in ("KMT2A (HGNC:7132)", "TP53 (HGNC:11998)"):
+            self.assertEqual(document.rows_by_article[f"{target} at assay:250 A>T"], [])
 
         report, document = self.outputs("Outside")
         self.assertEqual((report["findings"], report["needs_review"]), ([], []))
@@ -295,8 +298,8 @@ process {
         visible = " ".join(document.text)
         self.assertIn("Findings: 2 · Needs review: 0", visible)
         self.assertLess(visible.index("assay:320 A>G"), visible.index("assay:310 A>C"))
-        self.assertIn(["Mutect2", "weak_evidence", ".", ".", ".", "."], document.finding_rows["assay:310 A>C"])
-        self.assertIn(["Mutect2", "PASS", "75", "60", "15", "0.21"], document.finding_rows["assay:320 A>G"])
+        self.assertIn(["Mutect2", "weak_evidence", ".", ".", ".", "."], document.rows_by_article["assay:310 A>C"])
+        self.assertIn(["Mutect2", "PASS", "75", "60", "15", "0.21"], document.rows_by_article["assay:320 A>G"])
 
         report, document = self.outputs("Alleles")
         self.assertEqual(report["needs_review"], [])
@@ -305,7 +308,7 @@ process {
                          (200, "AA", "ATA"), (200, "A", "C"), (250, "A", "C"), (250, "A", "G")]
         self.assertCountEqual([(f["pos"], f["ref"], f["alt"]) for f in findings], expected_loci)
         self.assertIn("Findings: 7 · Needs review: 0", " ".join(document.text))
-        self.assertCountEqual(document.finding_rows,
+        self.assertCountEqual(document.rows_by_article,
                               [f"assay:{pos} {ref}>{alt}" for pos, ref, alt in expected_loci])
         multi = {f["alt"]: f for f in findings if f["pos"] == 250}
         for alt, reads, fraction, term in [("C", 15, 0.14, "synonymous_variant"),
@@ -313,7 +316,7 @@ process {
             finding = multi[alt]
             self.assertEqual(finding["evidence"], [{"caller": "Mutect2", "filter": "strand_bias;weak_evidence",
                              "dp": 107, "ref_ad": 80, "alt_ad": reads, "af": fraction}])
-            article = document.finding_rows[f"assay:250 A>{alt}"]
+            article = document.rows_by_article[f"assay:250 A>{alt}"]
             self.assertIn(["Mutect2", "strand_bias;weak_evidence", "107", "80", str(reads), str(fraction)], article)
             self.assertCountEqual([row for row in article if row[0].startswith("NM_")],
                                   [["NM_900003.2", term, ".", ".", "MANE Select"],
