@@ -1,0 +1,7 @@
+##fileformat=VCFv4.2
+##source=OncohawkSyntheticReportFixture
+##contig=<ID=assay,length=400>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##INFO=<ID=CSQ,Number=.,Type=String,Description="Synthetic consequences. Format: Allele|Consequence|Gene|Feature|HGNC_ID|HGVSc|HGVSp|MANE_SELECT|MANE_PLUS_CLINICAL|ALLELE_NUM">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	Missing
+assay	310	.	A	C	.	PASS	.	GT	0/1

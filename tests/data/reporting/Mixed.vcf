@@ -1,0 +1,8 @@
+##fileformat=VCFv4.2
+##source=OncohawkSyntheticReportFixture
+##contig=<ID=assay,length=400>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##INFO=<ID=CSQ,Number=.,Type=String,Description="Synthetic consequences. Format: Allele|Consequence|Gene|Feature|HGNC_ID|HGVSc|HGVSp|MANE_SELECT|MANE_PLUS_CLINICAL|ALLELE_NUM|SYMBOL">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	Mixed
+assay	250	.	A	C,G,T	.	PASS	CSQ=C|missense_variant|7157|NM_900002.1|11998|||||1|TP53,C|intron_variant||NM_900004.1||||||1|KMT2A,G|intron_variant|4297|NM_900004.1||||||2|KMT2A,G|intron_variant|7157|NM_900003.2||||||2|TP53	GT	1/2
+assay	310	.	A	C	.	PASS	CSQ=C|missense_variant|7157|NM_900002.1||||||1|TP53,C|intron_variant|105378586|NR_900005.1||||||1|LOC105378586	GT	0/1

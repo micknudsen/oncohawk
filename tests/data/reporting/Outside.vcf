@@ -1,0 +1,7 @@
+##fileformat=VCFv4.2
+##source=OncohawkSyntheticReportFixture
+##contig=<ID=chr1,length=248956422>
+##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
+##INFO=<ID=CSQ,Number=.,Type=String,Description="Synthetic consequences. Format: Allele|Consequence|Gene|Feature|HGNC_ID|HGVSc|HGVSp|MANE_SELECT|MANE_PLUS_CLINICAL|ALLELE_NUM|SYMBOL">
+#CHROM	POS	ID	REF	ALT	QUAL	FILTER	INFO	FORMAT	Outside
+chr1	1599434	rs1643084833	G	A	.	PASS	CSQ=A|intron_variant|105378586|NR_900005.1||||||1|LOC105378586	GT	0/1
