@@ -34,7 +34,7 @@ class OfflineDocument(HTMLParser):
         self.cell = None
         self.heading = None
         self.article_rows = None
-        self.finding_rows = {}
+        self.rows_by_article = {}
 
     def handle_starttag(self, tag, attrs):
         if tag in {"script", "link", "img", "iframe", "object", "embed", "base"}:
@@ -51,7 +51,7 @@ class OfflineDocument(HTMLParser):
     def handle_endtag(self, tag):
         if tag == "h3":
             self.article_rows = []
-            self.finding_rows["".join(self.heading)] = self.article_rows
+            self.rows_by_article["".join(self.heading)] = self.article_rows
             self.heading = None
         if tag == "article":
             self.article_rows = None
@@ -146,7 +146,7 @@ class ReportingTests(unittest.TestCase):
         document = OfflineDocument()
         document.feed(Path(standalone).read_text())
         self.assertEqual(document.dependencies, [])
-        article = document.finding_rows["chr17:7675088 C>T"]
+        article = document.rows_by_article["chr17:7675088 C>T"]
         headers = ["Caller", "FILTER", "DP", "Ref AD", "Alt AD", "AF"]
         self.assertEqual(article[article.index(headers) + 1],
                          [str(evidence[key]) for key in ("caller", "filter", "dp", "ref_ad", "alt_ad", "af")])
@@ -178,9 +178,8 @@ class ReportingTests(unittest.TestCase):
         self.assertIn([expected[0][key] for key in ("disease", "source_group", "citation")] + [f'"{note}"'],
                       document.table_rows)
 
-    def test_confirmed_alleles_evidence_and_region_boundaries(self):
+    def replay_annotations(self, *samples):
         directory = self.directory
-        samples = ["Alleles", "Filters"]
         sheet = self.sample_sheet(*samples)
         # Controlled external VEP outputs let the report see exact caller measurements
         # and boundary representations. The reads-to-report case uses native VEP output.
@@ -214,15 +213,82 @@ process {
         self.run_workflow(directory, "--input", sheet, "--reference_bundle", self.bundle,
                           "--knowledge_bundle", knowledge, "--verify_bundle_checksums", config=config)
 
-        def outputs(sample):
-            reports = directory / "results/samples" / sample / "reports"
-            document = OfflineDocument()
-            document.feed((reports / f"{sample}.html").read_text())
-            report = json.loads((reports / f"{sample}.small-variants.json").read_text())
-            self.assertEqual(report["needs_review"], [])
-            return report["findings"], document
+    def outputs(self, sample):
+        reports = self.directory / "results/samples" / sample / "reports"
+        document = OfflineDocument()
+        document.feed((reports / f"{sample}.html").read_text())
+        report = json.loads((reports / f"{sample}.small-variants.json").read_text())
+        return report, document
 
-        findings, document = outputs("Filters")
+    def test_missing_consequence_requires_inspection(self):
+        self.replay_annotations("Missing")
+        report, document = self.outputs("Missing")
+        self.assertEqual(report["findings"], [])
+        item, = report["needs_review"]
+        self.assertEqual([item[k] for k in ("chrom", "pos", "ref", "alt")], ["assay", 310, "A", "C"])
+        self.assertEqual((item["symbol"], item["hgnc_id"], item["supplied_identifiers"]),
+                         ("TP53", "HGNC:11998", []))
+        self.assertIn("no consequence", item["reason"].lower())
+        visible = " ".join(document.text)
+        self.assertIn("Findings: 0 · Needs review: 1", visible)
+        review = visible.split("Needs review", 2)[-1]
+        for value in ("assay:310 A>C", "TP53", "HGNC:11998", item["reason"]):
+            self.assertIn(value, review)
+        self.assertNotIn("No items.", review)
+
+    def test_unresolved_target_preserves_confirmed_findings(self):
+        self.replay_annotations("Mixed", "Outside")
+        report, document = self.outputs("Mixed")
+        genes = [(f["pos"], f["alt"], sorted(g["symbol"] for g in f["genes"])) for f in report["findings"]]
+        self.assertCountEqual(genes, [(250, "C", ["TP53"]), (250, "G", ["KMT2A", "TP53"]), (310, "C", ["TP53"])])
+        inspections = report["needs_review"]
+        self.assertCountEqual([(i["pos"], i["alt"], i["symbol"]) for i in inspections],
+                              [(250, "C", "KMT2A"), (250, "T", "TP53"), (250, "T", "KMT2A")])
+        for missing in (i for i in inspections if i["alt"] == "T"):
+            self.assertEqual(missing["supplied_identifiers"], [])
+            self.assertIn("no consequence", missing["reason"].lower())
+        item, = [i for i in inspections if i["alt"] == "C"]
+        self.assertEqual([item[k] for k in ("chrom", "pos", "ref", "alt", "symbol", "hgnc_id")],
+                         ["assay", 250, "A", "C", "KMT2A", "HGNC:7132"])
+        self.assertCountEqual(item["supplied_identifiers"], [
+            {"transcript": "NM_900002.1", "gene_id": "7157", "hgnc_id": "11998", "symbol": "TP53"},
+            {"transcript": "NM_900004.1", "gene_id": None, "hgnc_id": None, "symbol": "KMT2A"},
+        ])
+        self.assertIn("stable", item["reason"].lower())
+        visible = " ".join(document.text)
+        self.assertIn("Findings: 3 · Needs review: 3", visible)
+        findings, review = visible.split("Small-variant findings", 1)[1].split("Needs review", 1)
+        for value in ("assay:250 A>C", "assay:250 A>G", "assay:310 A>C", "TP53", "KMT2A"):
+            self.assertIn(value, findings)
+        for value in ("assay:250 A>C", "assay:250 A>T", "KMT2A", "HGNC:7132", "TP53", "HGNC:11998", item["reason"]):
+            self.assertIn(value, review)
+        identifiers = document.rows_by_article["KMT2A (HGNC:7132) at assay:250 A>C"]
+        self.assertIn(["NM_900002.1", "7157", "11998", "TP53"], identifiers)
+        self.assertIn(["NM_900004.1", ".", ".", "KMT2A"], identifiers)
+        for target in ("KMT2A (HGNC:7132)", "TP53 (HGNC:11998)"):
+            self.assertEqual(document.rows_by_article[f"{target} at assay:250 A>T"], [])
+
+        report, document = self.outputs("Outside")
+        self.assertEqual((report["findings"], report["needs_review"]), ([], []))
+        self.assertIn("Findings: 0 · Needs review: 0", " ".join(document.text))
+
+    def test_conflicting_stable_ids_stop_sample_report(self):
+        with self.assertRaises(AssertionError) as failed:
+            self.replay_annotations("Conflict")
+        diagnostic = next(line for line in str(failed.exception).splitlines()
+                          if "conflicting stable" in line.lower())
+        self.assertRegex(diagnostic, r"\bConflict\b")
+        for value in ("assay:310 A>G", "NM_900002.1", "7157", "7132", "KMT2A", "HGNC:11998"):
+            self.assertIn(value, diagnostic)
+        reports = self.directory / "results/samples/Conflict/reports"
+        self.assertFalse((reports / "Conflict.small-variants.json").exists())
+        self.assertFalse((reports / "Conflict.html").exists())
+
+    def test_confirmed_alleles_evidence_and_region_boundaries(self):
+        self.replay_annotations("Alleles", "Filters")
+        report, document = self.outputs("Filters")
+        self.assertEqual(report["needs_review"], [])
+        findings = report["findings"]
         self.assertEqual([(f["pos"], f["alt"], f["evidence"][0]["filter"]) for f in findings],
                          [(320, "G", "PASS"), (310, "C", "weak_evidence")])
         for finding in findings:
@@ -232,15 +298,17 @@ process {
         visible = " ".join(document.text)
         self.assertIn("Findings: 2 · Needs review: 0", visible)
         self.assertLess(visible.index("assay:320 A>G"), visible.index("assay:310 A>C"))
-        self.assertIn(["Mutect2", "weak_evidence", ".", ".", ".", "."], document.finding_rows["assay:310 A>C"])
-        self.assertIn(["Mutect2", "PASS", "75", "60", "15", "0.21"], document.finding_rows["assay:320 A>G"])
+        self.assertIn(["Mutect2", "weak_evidence", ".", ".", ".", "."], document.rows_by_article["assay:310 A>C"])
+        self.assertIn(["Mutect2", "PASS", "75", "60", "15", "0.21"], document.rows_by_article["assay:320 A>G"])
 
-        findings, document = outputs("Alleles")
+        report, document = self.outputs("Alleles")
+        self.assertEqual(report["needs_review"], [])
+        findings = report["findings"]
         expected_loci = [(97, "AAAAA", "A"), (99, "A", "AC"), (100, "A", "G"),
                          (200, "AA", "ATA"), (200, "A", "C"), (250, "A", "C"), (250, "A", "G")]
         self.assertCountEqual([(f["pos"], f["ref"], f["alt"]) for f in findings], expected_loci)
         self.assertIn("Findings: 7 · Needs review: 0", " ".join(document.text))
-        self.assertCountEqual(document.finding_rows,
+        self.assertCountEqual(document.rows_by_article,
                               [f"assay:{pos} {ref}>{alt}" for pos, ref, alt in expected_loci])
         multi = {f["alt"]: f for f in findings if f["pos"] == 250}
         for alt, reads, fraction, term in [("C", 15, 0.14, "synonymous_variant"),
@@ -248,7 +316,7 @@ process {
             finding = multi[alt]
             self.assertEqual(finding["evidence"], [{"caller": "Mutect2", "filter": "strand_bias;weak_evidence",
                              "dp": 107, "ref_ad": 80, "alt_ad": reads, "af": fraction}])
-            article = document.finding_rows[f"assay:250 A>{alt}"]
+            article = document.rows_by_article[f"assay:250 A>{alt}"]
             self.assertIn(["Mutect2", "strand_bias;weak_evidence", "107", "80", str(reads), str(fraction)], article)
             self.assertCountEqual([row for row in article if row[0].startswith("NM_")],
                                   [["NM_900003.2", term, ".", ".", "MANE Select"],

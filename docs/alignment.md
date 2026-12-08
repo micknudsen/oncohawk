@@ -174,6 +174,10 @@ Each sample has a version 1 JSON document with `schema_version`, `sample`, `find
 
 The report assesses overlap separately for each ALT. An SNV uses the changed base, a deletion uses the deleted bases after removing VCF padding, and an insertion qualifies when either adjacent reference base lies in the reporting region. Multiple matching genes, transcripts, or disease memberships count as one finding for that allele. Alteration notes accompany their memberships as review context.
 
+The report confirms a target by its supplied HGNC ID or by mapping the RefSeq NCBI Gene ID through the reference bundle. A gene symbol alone leaves the assignment unresolved. Each overlapping target without a confirming consequence contributes one item to `needs_review` in JSON and **Needs review** in HTML. The item gives the allele, expected gene and HGNC ID, supplied transcript and gene identifiers, and reason. Confirmed targets for the same allele remain in the finding. Alleles outside the reporting regions contribute to neither count.
+
+If a supplied HGNC ID disagrees with the HGNC ID mapped from the same consequence’s NCBI Gene ID, report generation stops for that sample. The workflow diagnostic identifies the sample, allele, transcript, supplied identifiers, and mapped HGNC ID.
+
 For `ALT=C,G` and tumor `AD=80,15,5`, the G finding carries 80 reference reads, 5 alternate reads, and the second tumor AF value. Each gene lists the RefSeq consequences for that ALT. Missing measurements appear as `null` in JSON and `.` in HTML. PASS findings appear first, followed by eligible flagged findings with the caller’s original FILTER labels.
 
 Each BAM is coordinate-sorted, contains only that sample's records, preserves its read-group headers and read tags, and retains duplicate reads with duplicate flags set. The final index supports regional BAM queries.

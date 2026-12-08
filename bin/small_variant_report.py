@@ -70,14 +70,18 @@ def transcript_consequence(row):
             "hgvsc": unquote(row["HGVSc"]) or None, "hgvsp": unquote(row["HGVSp"]) or None, "mane": mane}
 
 
-def matched_genes(rows, alt_number, targets, genes, unique_ids):
+def matched_genes(rows, targets, genes, unique_ids, context):
     consequences = defaultdict(list)
     for row in rows:
-        if row["ALLELE_NUM"] != str(alt_number) or not re.fullmatch(r"N[MR]_\d+\.\d+", row["Feature"]):
-            continue
-        supplied = row["HGNC_ID"]
-        hgnc = ("HGNC:" + supplied if supplied.isdecimal() else supplied) or unique_ids.get(row["Gene"])
-        if hgnc in targets:
+        supplied = row.get("HGNC_ID") or ""
+        direct = "HGNC:" + supplied if supplied.isdecimal() else supplied
+        mapped = unique_ids.get(row.get("Gene"))
+        if direct and mapped and direct != mapped:
+            raise SystemExit(f"Conflicting stable IDs for {context}: transcript {row.get('Feature') or '.'}, "
+                             f"symbol {row.get('SYMBOL') or '.'}, supplied HGNC ID {supplied}, "
+                             f"NCBI Gene ID {row['Gene']} maps to {mapped}.")
+        hgnc = direct or mapped
+        if hgnc in targets and re.fullmatch(r"N[MR]_\d+\.\d+", row.get("Feature") or ""):
             consequences[hgnc].append(transcript_consequence(row))
     result = []
     for hgnc, transcripts in sorted(consequences.items()):
@@ -86,8 +90,17 @@ def matched_genes(rows, alt_number, targets, genes, unique_ids):
     return result
 
 
+def inspection(allele, gene, rows):
+    supplied = [{"transcript": row.get("Feature") or None, "gene_id": row.get("Gene") or None,
+                 "hgnc_id": row.get("HGNC_ID") or None, "symbol": row.get("SYMBOL") or None} for row in rows]
+    return {**allele, "symbol": gene["symbol"], "hgnc_id": gene["hgnc_id"], "supplied_identifiers": supplied,
+            "reason": ("No supported RefSeq consequence confirms this target by stable gene ID."
+                       if rows else "No consequence for this allele.")}
+
+
 def build_report(sample, vcf, genes, regions, unique_ids):
     findings = []
+    inspections = []
     with gzip.open(vcf, "rt", encoding="utf-8") as handle:
         for line in handle:
             if line.startswith("##INFO=<ID=CSQ,"):
@@ -107,13 +120,16 @@ def build_report(sample, vcf, genes, regions, unique_ids):
                     if not targets:
                         continue
                     csq = next((v[4:] for v in info.split(";") if v.startswith("CSQ=")), "")
-                    rows = (dict(zip(fields, entry.split("|"))) for entry in csq.split(",") if entry)
-                    matches = matched_genes(rows, number, targets, genes, unique_ids)
+                    consequences = (dict(zip(fields, entry.split("|"))) for entry in csq.split(",") if entry)
+                    rows = [row for row in consequences if row.get("ALLELE_NUM") == str(number)]
+                    matches = matched_genes(rows, targets, genes, unique_ids, f"{sample}, {chrom}:{pos} {ref}>{alt}")
+                    allele = {"chrom": chrom, "pos": pos, "ref": ref, "alt": alt}
                     if matches:
-                        findings.append({"chrom": chrom, "pos": pos, "ref": ref, "alt": alt,
-                                         "evidence": [evidence(tumor, number, filters)], "genes": matches})
+                        findings.append({**allele, "evidence": [evidence(tumor, number, filters)], "genes": matches})
+                    for target in sorted(targets.difference(g["hgnc_id"] for g in matches)):
+                        inspections.append(inspection(allele, genes[target], rows))
     findings.sort(key=lambda f: f["evidence"][0]["filter"] != "PASS")
-    return {"schema_version": 1, "sample": sample, "findings": findings, "needs_review": []}
+    return {"schema_version": 1, "sample": sample, "findings": findings, "needs_review": inspections}
 
 
 if __name__ == "__main__":

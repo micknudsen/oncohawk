@@ -17,9 +17,12 @@ def table(headers, rows):
     return f"<table><thead><tr>{heading}</tr></thead><tbody>{body}</tbody></table>"
 
 
+def locus_label(allele):
+    return f'{allele["chrom"]}:{allele["pos"]} {allele["ref"]}>{allele["alt"]}'
+
+
 def render_finding(finding):
-    locus = f'{finding["chrom"]}:{finding["pos"]} {finding["ref"]}>{finding["alt"]}'
-    items = [f"<article><h3>{text(locus)}</h3>"]
+    items = [f"<article><h3>{text(locus_label(finding))}</h3>"]
     items.append(table(["Caller", "FILTER", "DP", "Ref AD", "Alt AD", "AF"],
                        ([row[key] for key in ("caller", "filter", "dp", "ref_ad", "alt_ad", "af")]
                         for row in finding["evidence"])))
@@ -32,6 +35,16 @@ def render_finding(finding):
                            ((t["transcript"], ", ".join(t["terms"]), t["hgvsc"], t["hgvsp"], t["mane"])
                             for t in gene["consequences"])))
     return "\n".join([*items, "</article>"])
+
+
+def render_inspection(item):
+    heading = f'{item["symbol"]} ({item["hgnc_id"]}) at {locus_label(item)}'
+    identifiers = item["supplied_identifiers"]
+    details = ""
+    if identifiers:
+        details = table(["Transcript", "NCBI Gene ID", "Supplied HGNC ID", "Supplied symbol"],
+                        ([row[k] for k in ("transcript", "gene_id", "hgnc_id", "symbol")] for row in identifiers))
+    return f'<article><h3>{text(heading)}</h3><p>{text(item["reason"])}</p>{details}</article>'
 
 
 def render(report):
@@ -50,7 +63,9 @@ th {{background: #ebf1f3}} article {{margin-bottom: 2rem}}
 <p>Findings: {len(findings)} · Needs review: {len(report["needs_review"])}</p>
 <section><h2>Small-variant findings</h2>
 {''.join(render_finding(finding) for finding in findings) or '<p>No findings.</p>'}
-</section><section><h2>Needs review</h2><p>No items.</p></section>
+</section><section><h2>Needs review</h2>
+{''.join(render_inspection(item) for item in report["needs_review"]) or '<p>No items.</p>'}
+</section>
 </main></body></html>
 """
 
