@@ -11,7 +11,7 @@ import unittest
 PROJECT = Path(__file__).resolve().parents[1]
 ALIGNMENT_REQUESTS = {
     'VARIANT_CONSEQUENCES_ANNOTATE': [(2, 8, 12), (4, 16, 24)],
-    'VARIANTS_CALL': [(2, 8, 24), (4, 16, 48)],
+    'VARIANTS_CALL': [(2, 8, 48), (4, 16, 96)],
     'VARIANTS_FILTER': [(1, 4, 4), (1, 8, 8)],
     'READS_TRIM': [(4, 8, 4), (8, 16, 8)],
     'READS_ALIGN': [(8, 64, 12), (16, 128, 24)],
