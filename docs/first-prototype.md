@@ -302,6 +302,16 @@ Keep workers running, inspect `gwflow status --json`, and use `gwflow logs`
 to locate the failed job's stderr. Check the current attempt succeeded
 before interpreting files, since an earlier run may have left results.
 
+If a sample fails while `gwflow run` is still submitting jobs, gwflow
+can report that a producer cannot satisfy its consumer and interrupt
+submission. Check the receipt for unconfirmed submissions. If there are
+none, let the admitted jobs settle, then check `gwflow status --json`.
+For each pending Task, copy its name into `gwflow run TASK --dry-run`.
+If the preview shows only the pending work and reusable prerequisites,
+use `gwflow run TASK` and `gwflow wait TASK --interval 1` to finish it.
+Skip any selection that would retry a failed sample until you have
+investigated the cause. Running the whole batch again can retry failures.
+
 Rows with `none` send validated pairs directly to BWA-MEM. For each
 other row, Cutadapt trims the selected R1 and R2 adapters from the 3′
 ends before alignment. It treats N as a literal base and uses the pinned
