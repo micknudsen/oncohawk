@@ -1,5 +1,6 @@
 """One operator scenario. Run in an empty directory with Oncohawk installed."""
 
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import csv
@@ -97,6 +98,11 @@ def rows(sheet):
 def samtools_view(result, sif, *args):
     command = ["apptainer", "exec", "--cleanenv", sif.resolve(), "samtools", "view", *args]
     return subprocess.check_output(command, cwd=result, text=True).splitlines()
+
+
+def read_identity(row):
+    group, = (tag[5:] for tag in row[11:] if tag.startswith("RG:Z:"))
+    return row[0], group, int(row[1]) & 0xD1  # Paired, reverse, first, and second.
 
 
 class InstalledExample(unittest.TestCase):
@@ -620,8 +626,7 @@ class InstalledExample(unittest.TestCase):
         groups = [("Trim", "A", "FC01", str(lane)) for lane in range(1, 5)]
         observed = []
         for row in self.check_read_groups(result, sif, groups):
-            group, = (tag[5:] for tag in row[11:] if tag.startswith("RG:Z:"))
-            observed.append((row[0], group, int(row[1]) & 0xD1, row[9]))
+            observed.append((*read_identity(row), row[9]))
         expected = []
         for lane, (r1, r2) in enumerate((extended, mates, mates), 1):
             name, group = f"pair{lane}_0", f"Trim:A:FC01:{lane}"
@@ -718,16 +723,17 @@ class InstalledExample(unittest.TestCase):
     def check_alignment(self, result, sif, expected):
         alignments = self.check_read_groups(result, sif, expected)
         self.assertEqual([int(row[3]) for row in alignments], [471] * 4 + [721] * 4)
-        observed = []
-        for row in alignments:
-            group, = (tag[5:] for tag in row[11:] if tag.startswith("RG:Z:"))
-            observed.append((row[0], group, int(row[1]) & 0xD1, row[2], row[3], row[5]))
+        observed = [(*read_identity(row), row[2], row[3], row[5]) for row in alignments]
         self.assertCountEqual(observed, [
             (name, ":".join(group), flags, "synthetic1", pos, "100M")
             for group, name in expected.items() for flags, pos in [(65, "471"), (145, "721")]
         ])
+        # Both mates of any two A pairs must be marked.
+        marked = Counter(row[0] for row in alignments if int(row[1]) & 0x400)
+        self.assertNotIn("B_02_1", marked)
+        self.assertCountEqual(marked.values(), [2, 2])
         hits = samtools_view(result, sif, "alignment.bam", "synthetic1:501-540")
-        self.assertCountEqual([line.split("\t")[0] for line in hits], expected.values())
+        self.assertCountEqual([line.split("\t") for line in hits], alignments[:4])
 
 
 if __name__ == "__main__":
