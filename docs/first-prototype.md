@@ -12,8 +12,8 @@ overlapping reads still present in the sample BAM.
 
 The current prototype prepares an indexed reference bundle, resolves an
 exon against its annotation, and stages the analysis images. It trims
-and aligns paired reads offline. Duplicate marking and depth reporting
-are pending. The expectations below describe the full milestone.
+and aligns paired reads and marks duplicates offline. Depth reporting
+is pending. The expectations below describe the full milestone.
 
 Use Linux x86-64, Bash, Git, GNU coreutils, and Conda. First
 [prepare the local SIFs](#check-the-prototype-tools). In the same shell,
@@ -325,10 +325,17 @@ sif=$(realpath "${ONCOHAWK_DOWNLOADS:-../downloads}/$samtools/image.sif")
 ```
 
 The coordinate-sorted BAM contains both mates of each fragment below.
-The query returns the four R1 reads. Each read group ID joins sample,
+The query returns the four R1 reads, including two marked as duplicates
+(SAM flag `0x400`). Each read group ID joins sample,
 library, flow cell, and lane with colons. Each component, SM, and LB uses
 URL percent encoding to preserve special characters. The platform is
 ILLUMINA and no BC field is present.
+
+SAMtools fixes mate information within each read group before sorting.
+It then compares fragments across all lanes and flow cells of each
+library and marks both mates of duplicate pairs. Oncohawk combines the
+marked libraries into one indexed sample BAM. The first run with this
+change recomputes earlier unmarked alignments.
 
 Each sample has its own task. Up to 100 ASCII letters and digits form a
 literal sample key such as `S1`. Other identifiers use `id_` followed by
@@ -387,11 +394,12 @@ and reported depth 2, one read per library.
   tails. Lanes 2 and 3 use `test-v1` and its explicit sequences, respectively,
   yielding identical 100-base mates. Lane 4 loses both pairs and triggers a
   warning in `results/Trim/qc.tsv`. The BAM contains three complete pairs.
-- [ ] **Mark duplicates.** Mark duplicates per library.
+- [x] **Mark duplicates.** Mark duplicates per library. Confirm the
+  indexed query returns all four R1 reads with their flags intact.
 
 ## Result checks
 
-- [ ] **Full BAM.** Verify the read groups and duplicate flags on both
+- [x] **Full BAM.** Verify the read groups and duplicate flags on both
   mates of all four matching pairs. Two of the three pairs from A must
   be marked. Any one may remain unmarked. The pair from B must be unmarked.
 - [ ] **Exon depth.** Exclude [duplicate-marked reads](adr/0012-mark-duplicates-per-library.md#exon-depth-in-the-first-prototype).

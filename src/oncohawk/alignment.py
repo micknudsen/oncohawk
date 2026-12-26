@@ -1,5 +1,6 @@
-"""Trim and align paired Illumina reads using local images."""
+"""Trim and align paired Illumina reads and mark duplicates per library."""
 
+from collections import defaultdict
 from contextlib import contextmanager
 import csv
 import gzip
@@ -22,7 +23,7 @@ from oncohawk.images import image_path
 from oncohawk.reference import FASTA, INDEXES, reference_plan
 
 # Bump this command argument when processing changes affect the retained files.
-METHOD = "alignment-v2"
+METHOD = "alignment-v3"
 
 
 def read_group(row):
@@ -107,7 +108,7 @@ def stream_pairs(row, reads, images):
 def align(rows, reference, images):
     bwa, samtools = (["apptainer", "exec", "--cleanenv", images[tool], tool]
                      for tool in ("bwa", "samtools"))
-    groups = []
+    libraries = defaultdict(list)
     qc = []
     for number, row in enumerate(rows):
         command = [*bwa, "mem", "-p", "-R", read_group(row), FASTA, "-"]
@@ -115,9 +116,21 @@ def align(rows, reference, images):
             count, surviving = stream_pairs(row, reads, images)
         status = "OK" if surviving else "WARNING"
         qc.append([status, *(row[key] for key in GROUP), count, surviving])
-        groups.append(f"group{number}.bam")
-        subprocess.run([*samtools, "sort", "-o", groups[-1], "reads.sam"], check=True)
-    subprocess.run([*samtools, "merge", "-o", "alignment.bam", *groups], check=True)
+        # BWA emits mates together. Fix them before combining groups that
+        # may reuse read names, and before coordinate sorting separates mates.
+        group = f"group{number}.bam"
+        subprocess.run([*samtools, "fixmate", "-m", "reads.sam", "mates.bam"], check=True)
+        subprocess.run([*samtools, "sort", "-o", group, "mates.bam"], check=True)
+        libraries[row["library"]].append(group)
+
+    marked = []
+    for number, groups in enumerate(libraries.values()):
+        library = f"library{number}.bam"
+        output = f"marked{number}.bam"
+        subprocess.run([*samtools, "merge", "-o", library, *groups], check=True)
+        subprocess.run([*samtools, "markdup", library, output], check=True)
+        marked.append(output)
+    subprocess.run([*samtools, "merge", "-o", "alignment.bam", *marked], check=True)
     subprocess.run([*samtools, "index", "alignment.bam"], check=True)
     with open("qc.tsv", "w", newline="") as output:
         writer = csv.writer(output, delimiter="\t", lineterminator="\n")
