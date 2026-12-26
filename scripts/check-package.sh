@@ -42,7 +42,7 @@ for mode in minimum latest; do
     mkdir "run-$mode"
     (
         cd "run-$mode"
-        conda run -p "$prefix" python -I -c 'import oncohawk, oncohawk.reference'
+        conda run -p "$prefix" python -I -c 'import oncohawk, oncohawk.images, oncohawk.reference'
         conda run --no-capture-output -p "$prefix" python -I "$root/tests/acceptance.py"
     ) 2>&1 | tee "$mode.log"
 done

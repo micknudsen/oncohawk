@@ -2,9 +2,11 @@
 
 from contextlib import contextmanager
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import time
 import unittest
@@ -52,6 +54,16 @@ def rows(sheet):
 
 
 class InstalledExample(unittest.TestCase):
+    def rejected(self, directory, diagnostic, **settings):
+        failure = subprocess.run(
+            ["gwflow", "-b", "local", "run"], cwd=directory, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, **settings},
+        )
+        print(failure.stdout, flush=True)
+        self.assertNotEqual(failure.returncode, 0)
+        self.assertIn(diagnostic, failure.stdout)
+        return failure.stdout
+
     def test_synthetic_example(self):
         subprocess.run(["oncohawk", "stage", "test", "example"], check=True)
         example = Path("example")
@@ -83,7 +95,32 @@ class InstalledExample(unittest.TestCase):
         reference = example / "reference"
         with local_workers(reference):
             original = prepare(reference)
-            retained = reference / "results" / "verified-sources"
+            bundles = example / "bundles" / "reference"
+            retained, = bundles.iterdir()
+            manifest = json.loads((retained / "manifest.json").read_text())
+            self.assertEqual(manifest["identity"], retained.name)
+            images = Path(os.environ["ONCOHAWK_IMAGES"])
+            plan = {
+                "sources": {name: hashlib.sha256((example / name).read_bytes()).hexdigest()
+                            for name in ("synthetic-v1.fa", "synthetic-v1.gtf")},
+                "recipes": {tool: json.loads((images / tool / "image.json").read_text())["fingerprint"]
+                            for tool in ("bwa", "samtools")},
+                "preparation": "reference-v1",
+                "bwa_algorithm": "is",
+            }
+            self.assertEqual(manifest["plan"], plan)
+            self.assertEqual(retained.name, hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest())
+            indexes = {"synthetic-v1.fa." + suffix
+                       for suffix in ("fai", "amb", "ann", "bwt", "pac", "sa")}
+            files = indexes | {"synthetic-v1.fa", "synthetic-v1.gtf"}
+            self.assertEqual(set(manifest["sha256"]), files)
+            for name in files:
+                path = retained / name
+                self.assertFalse(path.is_symlink())
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),
+                                 manifest["sha256"][name])
+            self.assertEqual((retained / "synthetic-v1.fa.fai").read_text().split()[:2],
+                             ["synthetic1", "2000"])
             for name in ("synthetic-v1.fa", "synthetic-v1.gtf"):
                 self.assertEqual((retained / name).read_bytes(), (example / name).read_bytes())
 
@@ -92,6 +129,11 @@ class InstalledExample(unittest.TestCase):
             gwflow(reference, "clean", "--delete")
             self.assertFalse(any(p.is_file() for p in work.rglob("*")))
             self.assertEqual(prepare(reference), original)
+            damaged_images = Path("damaged-images").resolve()
+            (damaged_images / "bwa").mkdir(parents=True)
+            shutil.copyfile(images / "bwa/image.json", damaged_images / "bwa/image.json")
+            (damaged_images / "bwa/image.sif").write_bytes(b"damaged")
+            self.rejected(reference, "SIF checksum", ONCOHAWK_IMAGES=str(damaged_images))
             for name in ("synthetic-v1.fa", "synthetic-v1.gtf"):
                 source = example / name
                 data = source.read_bytes()
@@ -100,14 +142,7 @@ class InstalledExample(unittest.TestCase):
                 stat = source.stat()
                 source.write_bytes(b"X" + data[1:])
                 os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-                failure = subprocess.run(
-                    ["gwflow", "-b", "local", "run"], cwd=reference, text=True,
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                )
-                print(failure.stdout, flush=True)
-                self.assertNotEqual(failure.returncode, 0)
-                self.assertIn(name, failure.stdout)
-                self.assertIn("checksum", failure.stdout.lower())
+                self.assertIn("checksum", self.rejected(reference, name).lower())
                 self.assertEqual((retained / name).read_bytes(), data)
                 source.write_bytes(data)
 
@@ -115,6 +150,77 @@ class InstalledExample(unittest.TestCase):
             self.assertTrue(prepare(reference) - original)
             for name in ("synthetic-v1.fa", "synthetic-v1.gtf"):
                 self.assertEqual((retained / name).read_bytes(), (example / name).read_bytes())
+
+            index = retained / "synthetic-v1.fa.bwt"
+            saved = index.read_bytes()
+            damaged = bytes([saved[0] ^ 1]) + saved[1:]
+            index.write_bytes(damaged)
+            self.rejected(reference, index.name)
+            self.assertEqual(index.read_bytes(), damaged)
+            index.write_bytes(saved)
+            metadata = retained / "manifest.json"
+            saved = metadata.read_bytes()
+            metadata.write_text(json.dumps({**manifest, "identity": "0" * 64}))
+            self.rejected(reference, "manifest.json")
+            metadata.write_bytes(saved)
+            missing = retained.rename("missing")
+            self.rejected(reference, retained.name)
+            missing.rename(retained)
+
+        def snapshot():
+            return {p.name: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes())
+                    for p in retained.iterdir()}
+
+        unchanged = snapshot()
+        second = example / "second-reference"
+        second.mkdir()
+        shutil.copyfile(reference / "workflow.py", second / "workflow.py")
+        with local_workers(second):
+            prepare(second)
+            report = json.loads((second / "results/reference/report.json").read_text())
+            self.assertEqual(report, {"identity": retained.name, "action": "reused"})
+            self.assertEqual(snapshot(), unchanged)
+            backup = index.rename(example / "backup")
+            self.rejected(second, index.name)
+            self.assertFalse(index.exists())
+            backup.rename(index)
+            # BWA can prefer a competing .64 index to the verified files.
+            stray = retained / "synthetic-v1.fa.64.bwt"
+            stray.write_bytes(b"unexpected")
+            self.rejected(second, stray.name)
+            self.assertEqual(stray.read_bytes(), b"unexpected")
+            stray.unlink()
+
+            # A release that changes the BWA indexing algorithm must also
+            # invalidate the preparation report in an existing workflow.
+            (second / "workflow.py").write_text(
+                "from pathlib import Path\n"
+                "from gwflow import Workflow\n"
+                "from oncohawk.reference import prepare_reference\n"
+                "gwf = Workflow()\n"
+                "prepare_reference(gwf, Path(__file__).resolve().parents[1], bwa_algorithm='rb2')\n"
+            )
+            prepare(second)
+            changed, = set(bundles.iterdir()) - {retained}
+            new = json.loads((changed / "manifest.json").read_text())
+            self.assertEqual(changed.name, new["identity"])
+            self.assertEqual(new["plan"]["bwa_algorithm"], "rb2")
+            self.assertEqual(snapshot(), unchanged)
+
+        # Move the completed bundle away from the inputs and both histories.
+        moved = retained.rename(retained.name)
+        hidden = example.rename("hidden")
+        try:
+            sam = subprocess.check_output(
+                ["apptainer", "exec", "--cleanenv", images / "bwa/image.sif",
+                 "bwa", "mem", "synthetic-v1.fa", "-"],
+                cwd=moved, input=f">A_01_1\n{mates[1]}\n", text=True,
+            )
+            self.assertIn("A_01_1\t0\tsynthetic1\t471\t", sam)
+            self.assertIn('transcript_id "TEST_TX.1"', (moved / "synthetic-v1.gtf").read_text())
+        finally:
+            hidden.rename(example)
+            moved.rename(retained)
 
 
 if __name__ == "__main__":
