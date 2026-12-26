@@ -6,6 +6,8 @@
 - Work on a feature branch. Use a pull request into `master`, wait for
   `gwflow-ci` on the current revision, and use a squash merge.
 - Write documentation in US English and use the Oxford comma.
+- Keep local working notes in `.local-notes/`. Record agreed architecture
+  decisions in `docs/adr/` so they can be reviewed and versioned.
 - Keep file inputs, analysis parameters, and resource limits separate.
   Update examples, installation checks, and integration tests together
   when the public interface changes.
