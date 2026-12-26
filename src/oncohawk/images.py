@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import tempfile
 
+from oncohawk.bundles import read_json
+
 RECIPES = {
     "cutadapt": "d2b92f8a8db274a8f70089c97c7c954b8746c758dc880f58abf52814c676c69c",
     "bwa": "3c9982a294720b75e11cc810048d59b3bf923da08a48746120ff3d628c578a2a",
@@ -23,7 +25,7 @@ def checksum(path):
 
 
 def image_record(path, tool):
-    record = json.loads(path.read_text())
+    record = read_json(path)
     if (not isinstance(record, dict) or record.get("tool") != tool
             or record.get("fingerprint") != RECIPES[tool]
             or not isinstance(record.get("sha256"), str)

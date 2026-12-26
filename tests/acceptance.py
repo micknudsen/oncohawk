@@ -272,6 +272,8 @@ class InstalledExample(unittest.TestCase):
             saved = manifest.read_bytes()
             manifest.write_text(json.dumps({**json.loads(saved), "identity": "0" * 64}))
             self.rejected(workflow, "Incompatible reference")
+            manifest.write_bytes(b'{"identity": "wrong",' + saved[1:])
+            self.rejected(workflow, "Duplicate")
             manifest.write_bytes(saved)
             unchanged = snapshot(reference)
             original = prepare(workflow)
@@ -296,6 +298,15 @@ class InstalledExample(unittest.TestCase):
             pristine = snapshot(bundle)
             self.check_staged_images(example, workflow, original)
             self.assertEqual(snapshot(bundle), pristine)
+            metadata = bundle / "manifest.json"
+            saved = metadata.read_bytes()
+            # JSON 2.0 compares equal to 2 in Python but has a different identity.
+            manifest["plan"]["definition"]["exon"] = 2.0
+            metadata.write_text(json.dumps(manifest))
+            self.rejected(workflow, "Incompatible knowledge")
+            metadata.write_bytes(b'{"identity": "wrong",' + saved[1:])
+            self.rejected(workflow, "Duplicate")
+            metadata.write_bytes(saved)
             missing = bundle.rename("hidden-knowledge")
             self.rejected(workflow, bundle.name)
             missing.rename(bundle)
@@ -318,18 +329,23 @@ class InstalledExample(unittest.TestCase):
         # A new release may select another exon from the same reference.
         second = example / "second-knowledge"
         second.mkdir()
+        release = second / "release-definition.json"
+        release.write_text('{"transcript": "TEST_TX.1", "exon": 2}')
         (second / "workflow.py").write_text(
             "from pathlib import Path\n"
             "from gwflow import Workflow\n"
             "from oncohawk.knowledge import prepare_knowledge\n"
             "gwf = Workflow()\n"
             "root = Path(__file__).resolve().parents[1]\n"
-            "prepare_knowledge(gwf, root, definition=root / 'knowledge.json')\n"
+            "release = Path(__file__).resolve().with_name('release-definition.json')\n"
+            "prepare_knowledge(gwf, root, definition=release)\n"
         )
         with local_workers(second):
             prepare(second)
             report = json.loads((second / "results/knowledge/report.json").read_text())
             self.assertEqual(report, {"identity": bundle.name, "action": "reused"})
+            release.write_text('{"transcript": "TEST_TX.1", "exon": 3}')
+            self.rejected(second, "installed definition")
             definition.write_text('{"transcript": "TEST_TX.1", "exon": 3}')
             prepare(second)
             changed, = set(bundles.iterdir()) - {bundle}

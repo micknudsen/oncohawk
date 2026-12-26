@@ -10,7 +10,7 @@ import sys
 
 from gwflow import Task, task_template
 
-from oncohawk.bundles import check_existing, identity, publish_bundle
+from oncohawk.bundles import check_existing, identity, publish_bundle, read_json
 from oncohawk.images import RECIPES, checksum, verified_image, verify_recipe
 
 FASTA = "synthetic-v1.fa"
@@ -48,7 +48,7 @@ def verify_reference(directory, plan):
     path = directory / "manifest.json"
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"Missing regular manifest: {path}")
-    manifest = json.loads(path.read_text())
+    manifest = read_json(path)
     if (not isinstance(manifest, dict) or manifest.get("identity") != identity(plan)
             or manifest.get("plan") != plan or not isinstance(manifest.get("sha256"), dict)):
         raise ValueError(f"Incompatible reference manifest: {path}")

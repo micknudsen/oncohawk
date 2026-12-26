@@ -8,7 +8,7 @@ import sys
 
 from gwflow import Task, task_template
 
-from oncohawk.bundles import check_existing, identity, publish_bundle
+from oncohawk.bundles import check_existing, identity, publish_bundle, read_json
 from oncohawk.images import checksum, stage_images
 from oncohawk.reference import ANNOTATION, reference_plan, verify_reference
 
@@ -16,12 +16,7 @@ DEFINITION = Path(__file__).parent / "data/test/knowledge.json"
 
 
 def load_definition(path):
-    def unique(pairs):
-        if len(pairs) != len(dict(pairs)):
-            raise ValueError(f"Ambiguous target definition: {path}")
-        return dict(pairs)
-
-    target = json.loads(path.read_text(), object_pairs_hook=unique)
+    target = read_json(path, "Ambiguous target definition")
     if (not isinstance(target, dict) or set(target) != {"transcript", "exon"}
             or not isinstance(target["transcript"], str) or type(target["exon"]) is not int):
         raise ValueError(f"Expected a transcript and integer exon in {path}")
@@ -87,7 +82,9 @@ def verify_knowledge(directory, plan, bed):
             or any(p.is_symlink() or not p.is_file() for p in (manifest, target))):
         raise ValueError(f"Wrong knowledge inventory: {directory}")
     expected = {"identity": identity(plan), "plan": plan, "sha256": {target.name: checksum(target)}}
-    if json.loads(manifest.read_text()) != expected:
+    actual = read_json(manifest)
+    # Numeric equality alone can hide a different serialized plan (2.0 vs. 2).
+    if actual != expected or identity(actual["plan"]) != expected["identity"]:
         raise ValueError(f"Incompatible knowledge manifest or checksum: {manifest}")
     if target.read_bytes() != bed.encode():
         raise ValueError(f"Wrong resolved BED interval: {target}")

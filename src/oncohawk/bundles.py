@@ -7,6 +7,16 @@ from pathlib import Path
 import tempfile
 
 
+def read_json(path, duplicate_error="Duplicate JSON key"):
+    def unique(pairs):
+        fields = dict(pairs)
+        if len(pairs) != len(fields):
+            raise ValueError(f"{duplicate_error}: {path}")
+        return fields
+
+    return json.loads(path.read_text(), object_pairs_hook=unique)
+
+
 def identity(plan):
     return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
 
@@ -17,7 +27,7 @@ def check_existing(gwf, bundle, verify):
     report = Path(gwf.working_dir) / gwf.results_root / kind / "report.json"
     if bundle.exists() or bundle.is_symlink():
         verify(bundle)
-    elif report.exists() and json.loads(report.read_text())["identity"] == bundle.name:
+    elif report.exists() and read_json(report)["identity"] == bundle.name:
         raise ValueError(f"Missing prepared {kind} bundle: {bundle}")
 
 
