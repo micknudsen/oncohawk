@@ -32,6 +32,58 @@ MOMA-AUH. Both environments use Python 3.12. Find the Git revision,
 package checksum, explicit Conda environment files, and logs in
 `$work/qualification`. CI uploads these files and the package together.
 
+## Check the prototype tools
+
+The installed example job prepares three native Linux x86-64 Apptainer
+images before testing either Conda environment. Each image has its own
+explicit Conda lock with a SHA-256 checksum per package. A tool update
+changes only the tasks that use its image.
+
+| Image | Prototype role | Independent check inside the SIF |
+| --- | --- | --- |
+| [BWA 0.7.19](../images/bwa) | Build alignment indexes and align with BWA-MEM | Index a reference and align a read at the expected coordinate |
+| [SAMtools 1.25](../images/samtools) | Index FASTA, process and index BAM, mark duplicates per library, and report depth | Index a FASTA, fix mates, sort, mark duplicates, index a BAM, and check duplicate flags and depth |
+| [Cutadapt 5.2](../images/cutadapt) | Trim paired reads | Trim distinct adapters and check both output sequences |
+
+On a disposable Ubuntu 24.04 x86-64 runner with user namespaces enabled,
+Python 3, curl, and sudo, run these checks independently of Conda packaging
+from a trusted checkout. Installation and local builds use sudo.
+
+```sh
+bash scripts/install-apptainer.sh
+export ONCOHAWK_IMAGES=$(mktemp -d)
+for tool in bwa samtools cutadapt; do
+    python3 scripts/images.py local "$tool" || exit 1
+done
+```
+
+Both installed-package tests inherit `ONCOHAWK_IMAGES` in CI. Each tool
+directory contains `image.sif` and `image.json`. The latter records the
+tool, recipe fingerprint, SIF SHA-256, source, PR cache key when applicable,
+and immutable registry reference when published. CI retains the JSON files
+with the package evidence. The current source verification step does not
+yet consume these images.
+
+### How CI chooses each SIF
+
+The [lookup](../scripts/images.py) hashes the tool name, [definition](../images/Apptainer.def)
+including the base digest, explicit lock, tool check, target architecture,
+build arguments, and version and binary SHA-256 pins for Apptainer and
+its bundled `mksquashfs`. A shared definition or builder change affects
+all three fingerprints. Oncohawk version and runner updates alone affect none.
+
+1. Look up `ghcr.io/micknudsen/oncohawk:build-<tool>-<fingerprint>`
+   anonymously. Verify the manifest digest, pull its native SIF by immutable
+   digest, and check the file against the layer SHA-256. Only a registry
+   404 reporting `MANIFEST_UNKNOWN` or `NAME_UNKNOWN` confirms a miss.
+2. On a miss, the [PR action](../.github/actions/image/action.yml) can restore
+   exactly `sif-pr-<number>-<tool>-<fingerprint>` from the PR cache.
+   Verify the stored identity and file checksum. Other events skip this cache.
+3. Build missing images from the pinned recipe. Check the embedded definition,
+   fingerprint, lock, tool check, and installed package records, and run the
+   image test for every source. Registry errors and verification failures
+   stop the job. Only verified PR builds enter the cache. CI publishes nothing.
+
 ## Run the installed example by hand
 
 Use the environment from the latest-version check. Choose a new destination

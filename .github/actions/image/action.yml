@@ -1,0 +1,37 @@
+name: Prepare one verified native SIF
+description: Check GHCR, restore only an exact PR cache hit, or build locally.
+inputs:
+  tool:
+    description: Name of the image recipe
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: lookup
+      shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+      run: |
+        plan=$(python3 scripts/images.py lookup "$TOOL")
+        echo "plan=$plan" >> "$GITHUB_OUTPUT"
+        echo "key=$(jq -r .cache_key <<<"$plan")" >> "$GITHUB_OUTPUT"
+
+    - id: cache
+      if: github.event_name == 'pull_request' && steps.lookup.outputs.key != ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.ONCOHAWK_IMAGES }}/${{ inputs.tool }}
+        key: ${{ steps.lookup.outputs.key }}
+
+    - shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+        PLAN: ${{ steps.lookup.outputs.plan }}
+        RESTORED: ${{ steps.cache.outputs.cache-matched-key }}
+      run: python3 scripts/images.py prepare "$TOOL"
+
+    - if: github.event_name == 'pull_request' && steps.lookup.outputs.key != '' && steps.cache.outputs.cache-matched-key == ''
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.ONCOHAWK_IMAGES }}/${{ inputs.tool }}
+        key: ${{ steps.lookup.outputs.key }}
