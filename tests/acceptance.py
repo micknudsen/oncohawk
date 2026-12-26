@@ -510,6 +510,11 @@ class InstalledExample(unittest.TestCase):
             backup.rename(image)
             missing.rename(index)
             manifest.write_bytes(saved)
+            loop = (example / "loop").absolute()
+            loop.symlink_to(loop)
+            error_with_loop = self.rejected(workflow, "duplicate sample",
+                                            ONCOHAWK_DOWNLOADS=str(loop))
+            self.assertIn(str(loop), error_with_loop)
             if os.geteuid() != 0:
                 # stat still identifies all links to a file we cannot open.
                 # An inaccessible bundle must not hide these sheet errors.

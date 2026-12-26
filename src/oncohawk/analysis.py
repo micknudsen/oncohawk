@@ -121,7 +121,8 @@ def check_resources(directory):
 
     try:
         downloads = store_root(directory)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RuntimeError) as error:
+        # Path.resolve raises RuntimeError for symlink loops on Python 3.12.
         return [*errors, str(error)]
     for tool in RECIPES:
         try:
