@@ -510,6 +510,23 @@ class InstalledExample(unittest.TestCase):
             backup.rename(image)
             missing.rename(index)
             manifest.write_bytes(saved)
+            if os.geteuid() != 0:
+                # stat still identifies all links to a file we cannot open.
+                # An inaccessible bundle must not hide these sheet errors.
+                modes = {path: path.stat().st_mode for path in (first, reference.parent)}
+                try:
+                    for path in modes:
+                        path.chmod(0)
+                    denied = self.rejected(workflow, "duplicate sample")
+                    self.assertIn(str(reference.absolute()), denied)
+                    for column in ("2 [S1] r1", "7 [S1] r1", "7 [S1] r2", "8 [S3] r1"):
+                        prefix = f"inputs.tsv:{column}:"
+                        self.assertIn(f"{prefix} repeated FASTQ", denied)
+                        self.assertTrue(any(prefix in line and "Errno 13" in line
+                                            for line in denied.splitlines()))
+                finally:
+                    for path, mode in modes.items():
+                        path.chmod(mode)
             for detail in ("samples.tsv:2 [S1] sample", "samples.tsv:3 [S1] sample",
                            "samples.tsv:3 [S1] presets: unknown preset",
                            "samples.tsv:4 [S2] presets: repeated preset",

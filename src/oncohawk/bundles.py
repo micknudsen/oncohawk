@@ -25,19 +25,26 @@ def identity(plan):
     return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
 
 
-def readable_file(path):
+def regular_file_stat(path):
     info = path.stat()
     if not stat.S_ISREG(info.st_mode):
         raise ValueError(f"Expected a regular file: {path}")
+    return info
+
+
+def readable_file(path):
+    regular_file_stat(path)
     with path.open("rb"):
         pass  # Confirm readability without reading the stream.
-    return info
 
 
 def bundle_errors(directory, kind, plan, names, *, full, sources=None):
     """Check all expected paths, even when the manifest itself is damaged."""
-    if directory.is_symlink() or not directory.is_dir():
-        return [f"Expected {kind} bundle directory: {directory}"]
+    try:
+        if directory.is_symlink() or not directory.is_dir():
+            return [f"Expected {kind} bundle directory: {directory}"]
+    except OSError as error:
+        return [f"{directory}: {error}"]
     errors = []
     manifest = directory / "manifest.json"
     digests = {}

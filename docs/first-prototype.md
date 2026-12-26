@@ -265,7 +265,8 @@ retrying. Stop the workers with Ctrl+C.
 
 - Use tab-separated files with headers. In `../samples.tsv`, list each
   `sample` once. The `presets` field takes distinct comma-separated
-  release names. This prototype supplies only `test`.
+  analysis preset names supplied by the release. This prototype supplies
+  only `test`.
 - In `../inputs.tsv`, list every sample with one row per distinct
   combination of `sample`, `library`, `flowcell`, and `lane`. Supply
   readable `r1` and `r2` files using absolute paths or paths relative to

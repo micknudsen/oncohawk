@@ -4,7 +4,7 @@ from collections import defaultdict
 import os
 import re
 
-from oncohawk.bundles import identity, readable_file
+from oncohawk.bundles import identity, readable_file, regular_file_stat
 from oncohawk.downloads import store_root
 from oncohawk.images import RECIPES, image_path, pin, verify_sif
 from oncohawk.knowledge import knowledge_errors, knowledge_plan
@@ -58,11 +58,12 @@ def check_inputs(path, errors):
                 continue
             read = path.parent / row[column]
             try:
-                info = readable_file(read)
+                info = regular_file_stat(read)
+                files[info.st_dev, info.st_ino].append((where, column, read))
+                with read.open("rb"):
+                    pass  # Keep the identity even when opening fails.
             except (OSError, ValueError) as error:
                 errors.append(f"{where} {column}: {read}: {error}")
-                continue
-            files[info.st_dev, info.st_ino].append((where, column, read))
 
     for group, locations in groups.items():
         if len(locations) > 1:
