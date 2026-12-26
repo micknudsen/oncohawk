@@ -1,7 +1,6 @@
 """Build the synthetic reference outside gwflow's managed storage."""
 
 import json
-import os
 from pathlib import Path
 import shlex
 import shutil
@@ -11,7 +10,8 @@ import sys
 from gwflow import Task, task_template
 
 from oncohawk.bundles import check_existing, identity, publish_bundle, read_json
-from oncohawk.images import RECIPES, checksum, verified_image, verify_recipe
+from oncohawk.downloads import checksum, preparation_store, resource
+from oncohawk.images import RECIPES, image_path, pin, stage_images, verify_sif
 
 FASTA = "synthetic-v1.fa"
 ANNOTATION = "synthetic-v1.gtf"
@@ -68,14 +68,14 @@ def verify_reference(directory, plan):
 
 
 def build(directory, sources, images, plan):
-    for name in SOURCES:
-        shutil.copyfile(sources / name, directory / name)
+    for name, path in zip(SOURCES, sources, strict=True):
+        shutil.copyfile(path, directory / name)
     verify_sources(directory)
 
     commands = {}
     for tool in TOOLS:
-        image = verified_image(images, tool)
-        verify_recipe(image, tool)
+        image = image_path(images, tool)
+        verify_sif(image, pin(tool)["sha256"])
         commands[tool] = ["apptainer", "exec", "--cleanenv", image, tool]
 
     def run(tool, *args, data=None):
@@ -113,32 +113,31 @@ def publish(sources, images, bundle, algorithm):
 
 @task_template
 def index_reference(sources, images, bundle, algorithm):
-    inputs = [str(sources / name) for name in SOURCES]
-    inputs.extend(str(images / tool / name) for tool in TOOLS for name in ("image.sif", "image.json"))
+    inputs = list(map(str, sources))
+    inputs.extend(str(image_path(images, tool)) for tool in TOOLS)
     task = Task(inputs=inputs)
     target = task.target("prepare", inputs=inputs, outputs=["report.json"])
-    target << shlex.join([sys.executable, "-m", "oncohawk.reference", str(sources),
-                          str(images), str(bundle), algorithm])
+    target << shlex.join([sys.executable, "-m", "oncohawk.reference", str(images),
+                          str(bundle), algorithm, *map(str, sources)])
     task.retain("report", source=target.output("report.json"), path="report.json")
     return task
 
 
 def prepare_reference(gwf, directory, *, bwa_algorithm=DEFAULT_ALGORITHM):
-    if not os.environ.get("ONCOHAWK_IMAGES"):
-        raise SystemExit("Set ONCOHAWK_IMAGES to the directory of verified local SIFs")
-    images = Path(os.environ["ONCOHAWK_IMAGES"]).resolve()
     root = directory / "bundles" / "reference"
     plan = reference_plan(bwa_algorithm)
     bundle = root / identity(plan)
     try:
-        verify_sources(directory)
-        for tool in TOOLS:
-            verified_image(images, tool)
+        images = preparation_store(gwf, directory)
+        installed = Path(__file__).parent / "data/test"
+        sources = [resource(images, directory / name, installed / name, digest)
+                   for name, digest in SOURCES.items()]
+        stage_images(images, TOOLS)
         check_existing(gwf, bundle, lambda path: verify_reference(path, plan))
     except (OSError, ValueError) as error:
         raise SystemExit(str(error)) from error
-    gwf.task(index_reference(directory, images, bundle, bwa_algorithm), result_dir="reference")
+    gwf.task(index_reference(sources, images, bundle, bwa_algorithm), result_dir="reference")
 
 
 if __name__ == "__main__":
-    publish(*map(Path, sys.argv[1:4]), sys.argv[4])
+    publish(sys.argv[4:], Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3])

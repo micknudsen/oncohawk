@@ -1,17 +1,52 @@
 """One operator scenario. Run in an empty directory with Oncohawk installed."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import csv
 import hashlib
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+from threading import Event, Thread
 import time
 import unittest
+from unittest.mock import patch
 
 from gwf.backends.local import get_socket_path
+
+
+@contextmanager
+def mirror(root):
+    requests = []
+    started, resume = Event(), Event()
+    resume.set()
+
+    class Source(SimpleHTTPRequestHandler):
+        def __init__(self, *args):
+            super().__init__(*args, directory=root)
+
+        def copyfile(self, source, output):
+            requests.append(self.path)
+            if self.path == "/synthetic-v1.fa" and not resume.is_set():
+                output.write(source.read(100))
+                started.set()
+                if not resume.wait(40):
+                    return
+            super().copyfile(source, output)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Source) as server:
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}"
+            with patch.dict(os.environ, ONCOHAWK_MIRROR=url, ONCOHAWK_IMAGES=""):
+                yield requests, started, resume
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 @contextmanager
@@ -97,8 +132,78 @@ class InstalledExample(unittest.TestCase):
                 self.assertEqual(separator, "+")
                 self.assertEqual(len(sequence), len(quality))
 
+        self.check_downloads()
         retained = self.check_reference(example, mates)
         self.check_knowledge(example, retained)
+
+    def check_downloads(self):
+        subprocess.run(["oncohawk", "stage", "test", "cold"], check=True)
+        cold = Path("cold")
+        reference = cold / "reference"
+        for path in (cold / "bundles", reference / "work", cold / "knowledge/results"):
+            self.rejected(reference, "ONCOHAWK_DOWNLOADS", ONCOHAWK_DOWNLOADS=str(path.resolve()))
+        downloads = Path("shared").resolve()
+        source = Path("mirror")
+        source.mkdir()
+        supply = Path(os.environ["ONCOHAWK_IMAGES"])
+        for tool in ("bwa", "samtools", "cutadapt"):
+            (source / tool).symlink_to(supply / tool)
+        definition = (cold / "knowledge.json").rename(source / "knowledge.json")
+        fasta = (cold / "synthetic-v1.fa").rename(source / "synthetic-v1.fa")
+        data = fasta.read_bytes()
+        cached = downloads / hashlib.sha256(data).hexdigest() / "resource"
+        with (mirror(source) as (requests, started, resume),
+              patch.dict(os.environ, ONCOHAWK_DOWNLOADS=str(downloads))):
+            fasta.write_bytes(data[:100])
+            self.rejected(reference, "checksum")
+            self.assertFalse(cached.exists())
+            self.assertFalse((cold / "bundles").exists())
+            fasta.write_bytes(data)
+            with local_workers(reference):
+                prepare(reference)
+            self.assertEqual(cached.read_bytes(), data)
+            knowledge = cold / "knowledge"
+            second = cold / "second"
+            second.mkdir()
+            shutil.copyfile(reference / "workflow.py", second / "workflow.py")
+            cached.unlink()
+            requests.clear()
+            resume.clear()
+            with (local_workers(reference), local_workers(second), local_workers(knowledge),
+                  ThreadPoolExecutor(max_workers=2) as pool):
+                # Stop the first transfer midstream. Another reference needs
+                # the same file, while knowledge needs independent downloads.
+                first = pool.submit(gwflow, reference, "status", "--json")
+                try:
+                    self.assertTrue(started.wait(20))
+                    waiter = pool.submit(gwflow, second, "status", "--json")
+                    gwflow(knowledge, "status", "--json")
+                    self.assertFalse(waiter.done())
+                    self.assertFalse(cached.exists())
+                    self.assertIn("/knowledge.json", requests)
+                finally:
+                    resume.set()
+                first.result()
+                waiter.result()
+                self.assertEqual(cached.read_bytes(), data)
+                self.assertEqual(requests.count("/synthetic-v1.fa"), 1)
+                requests.clear()
+                prepare(second)
+                self.assertFalse(requests)
+
+                original = prepare(knowledge)
+                record = json.loads((supply / "cutadapt/image.json").read_text())
+                sif = downloads / record["sha256"] / "image.sif"
+                sif.unlink()
+                before = {p: snapshot(p) for p in (cold / "bundles").glob("*/*")}
+                self.assertEqual(prepare(knowledge), original)
+                self.assertTrue(sif.is_file())
+                self.assertEqual({p: snapshot(p) for p in (cold / "bundles").glob("*/*")}, before)
+            self.assertEqual((downloads / hashlib.sha256(definition.read_bytes()).hexdigest()
+                              / "resource").read_bytes(), definition.read_bytes())
+            cached.write_bytes(b"damaged")
+            self.rejected(reference, str(cached))
+            self.assertEqual(cached.read_bytes(), b"damaged")
 
     def check_reference(self, example, mates):
         reference = example / "reference"
@@ -230,12 +335,10 @@ class InstalledExample(unittest.TestCase):
 
     def check_staged_images(self, example, workflow, original):
         supplied = Path(os.environ["ONCOHAWK_IMAGES"])
-        staged = example / "images"
+        staged = example / "downloads"
         images = {}
         for tool in ("bwa", "samtools", "cutadapt"):
             record = json.loads((supplied / tool / "image.json").read_text())
-            self.assertEqual(json.loads((staged / (record["fingerprint"] + ".json")).read_text()),
-                             record)
             path = staged / record["sha256"] / "image.sif"
             self.assertFalse(path.is_symlink())
             with path.open("rb") as stream:
@@ -247,13 +350,14 @@ class InstalledExample(unittest.TestCase):
                        env={**os.environ, "ONCOHAWK_IMAGES": absent})
         # A checksum from another valid local SIF must not satisfy this recipe.
         record = json.loads((supplied / "cutadapt/image.json").read_text())
-        catalog = staged / (record["fingerprint"] + ".json")
+        catalog = Path("wrong-supply/cutadapt/image.json").resolve()
+        catalog.parent.mkdir(parents=True)
         catalog.write_text(json.dumps({**record, "sha256": images["bwa"].parent.name}))
-        self.rejected(workflow, "recipe", ONCOHAWK_IMAGES=absent)
-        catalog.write_text(json.dumps(record))
+        self.rejected(workflow, "recipe", ONCOHAWK_IMAGES=str(catalog.parent.parent))
         cutadapt = images["cutadapt"]
         cutadapt.unlink()
-        self.rejected(workflow, "cutadapt", ONCOHAWK_IMAGES=absent)
+        self.rejected(workflow, "cutadapt", ONCOHAWK_IMAGES=absent,
+                      ONCOHAWK_MIRROR=Path(absent).as_uri())
         cutadapt.write_bytes(b"damaged")
         self.rejected(workflow, "SIF checksum")
         self.assertEqual(cutadapt.read_bytes(), b"damaged")
@@ -324,13 +428,15 @@ class InstalledExample(unittest.TestCase):
             self.rejected(workflow, "Ambiguous target")
             definition.write_text('{"transcript": "TEST_TX.1", "exon": 3}')
             self.rejected(workflow, "installed definition")
+            definition.write_bytes(default + b" ")
+            self.rejected(workflow, "checksum")
             definition.write_bytes(default)
 
         # A new release may select another exon from the same reference.
         second = example / "second-knowledge"
         second.mkdir()
         release = second / "release-definition.json"
-        release.write_text('{"transcript": "TEST_TX.1", "exon": 2}')
+        release.write_text('{"transcript": "TEST_TX.1", "exon": 2}\n')
         (second / "workflow.py").write_text(
             "from pathlib import Path\n"
             "from gwflow import Workflow\n"
