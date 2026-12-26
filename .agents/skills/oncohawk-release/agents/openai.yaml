@@ -1,0 +1,4 @@
+interface:
+  display_name: "Oncohawk Release"
+  short_description: "Review release notes and verify Oncohawk publication"
+  default_prompt: "Use $oncohawk-release to propose release notes and check whether Oncohawk is ready to publish."

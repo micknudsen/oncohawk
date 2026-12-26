@@ -17,6 +17,13 @@
 
 ## Agent skills
 
+- [`$fix-issues`](.agents/skills/fix-issues/SKILL.md) delivers selected
+  tickets one at a time through protected pull requests. It uses
+  `ea` (or `chief-of-staff`) and `implement`.
+- [`$oncohawk-release`](.agents/skills/oncohawk-release/SKILL.md) checks
+  release readiness, proposes notes for approval, and verifies authorized
+  publication.
+
 ### Issue tracker
 
 Track specifications and tickets in GitHub Issues for
