@@ -17,7 +17,10 @@ RECIPES = {
 
 
 def image_record(path, tool):
-    record = read_json(path)
+    try:
+        record = read_json(path)
+    except ValueError as error:
+        raise ValueError(f"{path}: cannot verify SIF checksum: {error}") from error
     if (not isinstance(record, dict) or record.get("tool") != tool
             or record.get("fingerprint") != RECIPES[tool]
             or not isinstance(record.get("sha256"), str)

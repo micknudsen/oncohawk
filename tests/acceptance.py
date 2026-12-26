@@ -352,6 +352,9 @@ class InstalledExample(unittest.TestCase):
         record = json.loads((supplied / "cutadapt/image.json").read_text())
         catalog = Path("wrong-supply/cutadapt/image.json").resolve()
         catalog.parent.mkdir(parents=True)
+        catalog.write_text("{")
+        self.rejected(workflow, str(catalog), ONCOHAWK_IMAGES=str(catalog.parent.parent))
+        self.assertEqual(catalog.read_text(), "{")
         catalog.write_text(json.dumps({**record, "sha256": images["bwa"].parent.name}))
         self.rejected(workflow, "recipe", ONCOHAWK_IMAGES=str(catalog.parent.parent))
         cutadapt = images["cutadapt"]
@@ -422,8 +425,13 @@ class InstalledExample(unittest.TestCase):
 
             definition = example / "knowledge.json"
             default = definition.read_bytes()
+            definition.write_text("{")
+            self.assertIn("checksum", self.rejected(workflow, str(definition.resolve())))
+            self.assertEqual(definition.read_text(), "{")
             definition.write_text('{"transcript": "TEST_TX.2", "exon": 2}')
-            self.rejected(workflow, "Unknown target TEST_TX.2")
+            error = self.rejected(workflow, "Unknown target TEST_TX.2")
+            self.assertIn(str(definition.resolve()), error)
+            self.assertIn("checksum", error)
             definition.write_text('{"transcript": "TEST_TX.1", "exon": 2, "exon": 3}')
             self.rejected(workflow, "Ambiguous target")
             definition.write_text('{"transcript": "TEST_TX.1", "exon": 3}')

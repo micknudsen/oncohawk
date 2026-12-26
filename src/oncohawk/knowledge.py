@@ -53,13 +53,17 @@ def prepare_target(directory, definition, path):
     plan = knowledge_plan(definition)
     reference = directory / "bundles/reference" / plan["reference"]
     verify_reference(reference, reference_plan())
-    target = load_definition(path)
-    bed = resolve(reference / ANNOTATION, target)
-    if target != plan["definition"]:
-        raise ValueError(f"{path} does not match the installed definition {definition}")
+    annotation = reference / ANNOTATION
     if checksum(path) != checksum(definition):
-        raise ValueError(f"Source checksum mismatch for {path}")
-    return plan, bed
+        # Keep target diagnostics for a changed staged definition, but only
+        # use the verified release definition to prepare the bundle.
+        detail = f"does not match the installed definition {definition}"
+        try:
+            resolve(annotation, load_definition(path))
+        except ValueError as error:
+            detail = str(error)
+        raise ValueError(f"Source checksum mismatch for {path}: {detail}")
+    return plan, resolve(annotation, plan["definition"])
 
 
 def publish(directory, definition, bundle, path):
