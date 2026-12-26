@@ -1,5 +1,7 @@
-"""Align paired Illumina reads using local BWA and SAMtools images."""
+"""Trim and align paired Illumina reads using local images."""
 
+from contextlib import contextmanager
+import csv
 import gzip
 from itertools import zip_longest
 import json
@@ -20,7 +22,7 @@ from oncohawk.images import image_path
 from oncohawk.reference import FASTA, INDEXES, reference_plan
 
 # Bump this command argument when processing changes affect the retained files.
-METHOD = "alignment-v1"
+METHOD = "alignment-v2"
 
 
 def read_group(row):
@@ -73,27 +75,54 @@ def interleave(row, output):
             count += 1
         if not count:
             raise ValueError("Both input FASTQs are empty")
+        return count
+
+
+@contextmanager
+def pipe_to(command, output, *, cwd=None):
+    with subprocess.Popen(command, cwd=cwd, stdin=subprocess.PIPE, stdout=output) as process:
+        with process.stdin:
+            yield process.stdin
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command)
+
+
+def stream_pairs(row, reads, images):
+    if row["adapters"] is None:
+        count = interleave(row, reads)
+        return count, count
+    r1, r2 = row["adapters"]
+    report = Path("cutadapt.json")
+    trim = ["apptainer", "exec", "--cleanenv", images["cutadapt"], "cutadapt",
+            "--interleaved", "-a", r1, "-A", r2, "--no-match-adapter-wildcards",
+            "--minimum-length", "1", "--pair-filter=any", "--json", report, "-"]
+    with pipe_to(trim, reads) as pairs:
+        count = interleave(row, pairs)
+    stats = json.loads(report.read_text())["read_counts"]
+    if stats["input"] != count:
+        raise ValueError("Cutadapt input count differs from the number of validated pairs")
+    return count, stats["output"]
 
 
 def align(rows, reference, images):
     bwa, samtools = (["apptainer", "exec", "--cleanenv", images[tool], tool]
                      for tool in ("bwa", "samtools"))
     groups = []
+    qc = []
     for number, row in enumerate(rows):
-        if row["adapters"] != "none":
-            raise ValueError("This prototype requires adapters=none for alignment")
         command = [*bwa, "mem", "-p", "-R", read_group(row), FASTA, "-"]
-        with open("reads.sam", "wb") as output:
-            with subprocess.Popen(command, cwd=reference, stdin=subprocess.PIPE,
-                                  stdout=output) as process:
-                with process.stdin:
-                    interleave(row, process.stdin)
-            if process.returncode:
-                raise subprocess.CalledProcessError(process.returncode, command)
+        with open("reads.sam", "wb") as output, pipe_to(command, output, cwd=reference) as reads:
+            count, surviving = stream_pairs(row, reads, images)
+        status = "OK" if surviving else "WARNING"
+        qc.append([status, *(row[key] for key in GROUP), count, surviving])
         groups.append(f"group{number}.bam")
         subprocess.run([*samtools, "sort", "-o", groups[-1], "reads.sam"], check=True)
     subprocess.run([*samtools, "merge", "-o", "alignment.bam", *groups], check=True)
     subprocess.run([*samtools, "index", "alignment.bam"], check=True)
+    with open("qc.tsv", "w", newline="") as output:
+        writer = csv.writer(output, delimiter="\t", lineterminator="\n")
+        writer.writerow(["status", *GROUP, "input_pairs", "surviving_pairs"])
+        writer.writerows(qc)
 
 
 @task_template
@@ -104,11 +133,12 @@ def alignment(rows, reference, images):
     task = Task(inputs=inputs)
     bam = "alignment.bam"
     index = bam + ".bai"
-    target = task.target("align", inputs=inputs, outputs=[bam, index])
+    target = task.target("align", inputs=inputs, outputs=[bam, index, "qc.tsv"])
     plan = {"method": METHOD, "rows": rows, "reference": str(reference), "images": images}
     target << shlex.join([sys.executable, "-m", "oncohawk.alignment", json.dumps(plan, sort_keys=True)])
     task.retain("bam", source=target.output(bam), path=bam)
     task.retain("bai", source=target.output(index), path=index)
+    task.retain("qc", source=target.output("qc.tsv"), path="qc.tsv")
     return task
 
 
@@ -118,8 +148,11 @@ def analyze(gwf, directory):
     downloads = store_root(directory)
     images = {tool: str(image_path(downloads, tool)) for tool in ("bwa", "samtools")}
     for sample, rows in samples.items():
+        tools = images.copy()
+        if any(row["adapters"] for row in rows):
+            tools["cutadapt"] = str(image_path(downloads, "cutadapt"))
         key = sample if re.fullmatch(r"[a-zA-Z0-9]{1,100}", sample) else "id_" + identity(sample)
-        gwf.task(alignment(rows, reference, images), key=key, result_dir=key)
+        gwf.task(alignment(rows, reference, tools), key=key, result_dir=key)
 
 
 if __name__ == "__main__":

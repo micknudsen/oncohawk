@@ -11,8 +11,8 @@ overlapping reads still present in the sample BAM.
 ## Build and check the package
 
 The current prototype prepares an indexed reference bundle, resolves an
-exon against its annotation, stages the analysis images, and aligns
-paired reads offline. Trimming, duplicate marking, and depth reporting
+exon against its annotation, and stages the analysis images. It trims
+and aligns paired reads offline. Duplicate marking and depth reporting
 are pending. The expectations below describe the full milestone.
 
 Use Linux x86-64, Bash, Git, GNU coreutils, and Conda. First
@@ -276,9 +276,7 @@ retrying. Stop the workers with Ctrl+C.
 - Set `adapters` on every row. Choose `none`, the synthetic catalog alias
   `test-v1` (`ACGTACGT+TGCATGCA`), or two nonempty sequences joined by
   `+` in R1 then R2 order. The prototype accepts A, C, G, T, and N in
-  either case. Use `none` for alignment in this version. Choosing an adapter
-  passes validation but fails during processing until trimming is available.
-  Omit sample indexes from both sheets.
+  either case. Omit sample indexes from both sheets.
 
 Analysis checks both manifests against the installed plans, checks the
 bundle inventories, and requires readable files and local SIFs at the
@@ -300,7 +298,19 @@ Keep workers running, inspect `gwflow status --json`, and use `gwflow logs`
 to locate the failed job's stderr. Check the current attempt succeeded
 before interpreting files, since an earlier run may have left results.
 
-From `example/analysis`, inspect both retained files and query the exon.
+Rows with `none` send validated pairs directly to BWA-MEM. For each
+other row, Cutadapt trims the selected R1 and R2 adapters from the 3′
+ends before alignment. It treats N as a literal base and uses the pinned
+version's default error and overlap settings. If either mate trims to
+zero bases, Cutadapt discards the pair.
+
+The retained `qc.tsv` lists the input and surviving pair counts for
+every read group. A **WARNING** identifies the sample, library, flow
+cell, and lane when no pairs survive. Other groups still contribute
+their reads. An empty pair of input files fails the sample even if
+another read group has usable pairs.
+
+From `example/analysis`, inspect the retained files and query the exon.
 
 ```sh
 samtools=$(python -c 'from oncohawk.images import pin; print(pin("samtools")["sha256"])')
@@ -308,6 +318,7 @@ sif=$(realpath "${ONCOHAWK_DOWNLOADS:-../downloads}/$samtools/image.sif")
 (
     cd results/S1
     ls alignment.bam alignment.bam.bai
+    cat qc.tsv
     apptainer exec --cleanenv "$sif" samtools view -h alignment.bam
     apptainer exec --cleanenv "$sif" samtools view alignment.bam synthetic1:501-540
 )
@@ -323,9 +334,10 @@ Each sample has its own task. Up to 100 ASCII letters and digits form a
 literal sample key such as `S1`. Other identifiers use `id_` followed by
 the SHA-256 digest of the JSON-encoded sample name. The key identifies
 the sample's results directory and the suffix in the task list. Only
-that sample's input rows, read files, reference and indexes, and local
-BWA and SAMtools images enter the alignment. The list of requested presets,
-knowledge bundle, and unrelated input rows stay outside the task.
+that sample's input rows with resolved adapters, read files, reference
+and indexes, and local BWA and SAMtools images enter the alignment. A sample with
+trimming enabled also depends on the Cutadapt image. The list of requested
+presets, knowledge bundle, and unrelated input rows stay outside the task.
 
 ## Test inputs and independent expectations
 
@@ -370,8 +382,12 @@ and reported depth 2, one read per library.
   check both mates and their read groups, and query the retained
   coordinate-sorted BAM through its BAI. Analysis must perform
   [no downloads](adr/0008-keep-downloads-in-bundle-preparation.md).
-- [ ] **Trim and mark duplicates.** Apply the selected adapter choices
-  and mark duplicates per library.
+- [x] **Trim per read group.** The installed test adds a synthetic sample
+  named `Trim` with four lanes from one library. Lane 1 keeps the adapter
+  tails. Lanes 2 and 3 use `test-v1` and its explicit sequences, respectively,
+  yielding identical 100-base mates. Lane 4 loses both pairs and triggers a
+  warning in `results/Trim/qc.tsv`. The BAM contains three complete pairs.
+- [ ] **Mark duplicates.** Mark duplicates per library.
 
 ## Result checks
 
