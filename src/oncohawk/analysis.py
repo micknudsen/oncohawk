@@ -44,7 +44,7 @@ def check_inputs(path, errors):
     files = defaultdict(list)
     for where, row in sheet(path, (*GROUP, "r1", "r2", "adapters"), errors):
         if row["sample"]:
-            inputs[row["sample"]].append(where)
+            inputs[row["sample"]].append((where, row))
         group = tuple(row[key] for key in GROUP)
         if all(group):
             groups[group].append(where)
@@ -57,6 +57,7 @@ def check_inputs(path, errors):
             if not row[column]:
                 continue
             read = path.parent / row[column]
+            row[column] = str(read)
             try:
                 info = regular_file_stat(read)
                 files[info.st_dev, info.st_ino].append((where, column, read))
@@ -100,9 +101,9 @@ def check_sheets(directory, errors):
                 errors.append(f"{where} sample: missing from inputs.tsv")
     for sample, locations in inputs.items():
         if sample not in samples:
-            errors.extend(f"{where} sample: missing from samples.tsv" for where in locations)
+            errors.extend(f"{where} sample: missing from samples.tsv" for where, _ in locations)
 
-    return samples
+    return samples, {sample: [row for _, row in pairs] for sample, pairs in inputs.items()}
 
 
 def check_resources(directory):
@@ -139,9 +140,10 @@ def check_resources(directory):
 
 def validate_batch(directory):
     errors = []
-    samples = check_sheets(directory, errors)
+    samples, inputs = check_sheets(directory, errors)
     affected = ", ".join(samples)
     for problem in check_resources(directory):
         errors.append(f"test [{affected}]: {problem}")
     if errors:
         raise SystemExit("Batch validation failed:\n" + "\n".join(errors))
+    return inputs

@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import csv
+import gzip
 import hashlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -93,6 +94,11 @@ def rows(sheet):
         return list(csv.reader(stream, delimiter="\t"))
 
 
+def samtools_view(result, sif, *args):
+    command = ["apptainer", "exec", "--cleanenv", sif.resolve(), "samtools", "view", *args]
+    return subprocess.check_output(command, cwd=result, text=True).splitlines()
+
+
 class InstalledExample(unittest.TestCase):
     def rejected(self, directory, diagnostic, *command, **settings):
         failure = subprocess.run(
@@ -135,7 +141,7 @@ class InstalledExample(unittest.TestCase):
         self.check_downloads()
         retained = self.check_reference(example, mates)
         knowledge = self.check_knowledge(example, retained)
-        self.check_analysis(example, retained, knowledge)
+        self.check_analysis(example, retained, knowledge, expected)
 
     def check_downloads(self):
         subprocess.run(["oncohawk", "stage", "test", "cold"], check=True)
@@ -470,11 +476,13 @@ class InstalledExample(unittest.TestCase):
         self.assertEqual(snapshot(bundle), pristine)
         return bundle
 
-    def check_analysis(self, example, reference, knowledge):
+    def check_analysis(self, example, reference, knowledge, expected):
         workflow = example / "analysis"
         samples, inputs = example / "samples.tsv", example / "inputs.tsv"
         valid_samples, valid_inputs = samples.read_text(), inputs.read_text()
         record = Path(os.environ["ONCOHAWK_IMAGES"]) / "cutadapt/image.json"
+        samtools = record.parents[1] / "samtools/image.json"
+        sif = example / "downloads" / json.loads(samtools.read_text())["sha256"] / "image.sif"
         image = example / "downloads" / json.loads(record.read_text())["sha256"] / "image.sif"
         index = reference / "synthetic-v1.fa.sa"
         manifest = knowledge / "manifest.json"
@@ -573,8 +581,95 @@ class InstalledExample(unittest.TestCase):
             self.assertFalse(any(task["attempt_id"] for task in status["tasks"]))
             gwflow(workflow, "run", "--dry-run")
             with patch.dict(os.environ, ONCOHAWK_VERIFY_CHECKSUMS="1"):
-                gwflow(workflow, "run")
+                attempts = prepare(workflow)
+            self.check_alignment(workflow / "results/S1", sif, expected)
+            self.assertEqual(prepare(workflow), attempts)
+            self.check_mixed_batch(example, attempts, sif)
             self.assertFalse(requests)
+
+    def check_mixed_batch(self, example, attempts, sif):
+        workflow = example / "analysis"
+        # A new sample uses gzip, unlabeled reads, and Illumina mate labels.
+        pair = [(example / f"reads/A_01_1_R{mate}.fastq").read_text() for mate in (1, 2)]
+        first, second = [read.replace(f"/{mate}", "") for mate, read in enumerate(pair, 1)]
+        cases = {
+            "Mismatch": (first + first, second + second.replace("@A", "@B")),
+            "Reversed": (pair[1], pair[0]),
+            "WrongLabel": (first, second.replace("@A_01_1", "@A_01_1 1:N:0:1")),
+            "Unequal": (first, second + second),
+            "Empty": ("", ""),
+            "Bad-gzip": (first, second),
+            "Good": (first + first.replace("@A_01_1", "@next 1:N:0:1"),
+                     second + second.replace("@A_01_1", "@next 2:N:0:1")),
+        }
+        with ((example / "samples.tsv").open("a") as samples,
+              (example / "inputs.tsv").open("a") as inputs):
+            # One valid row cannot compensate for a second, empty input pair.
+            for mate, read in enumerate(pair, 1):
+                (example / f"valid{mate}").write_text(read)
+            print("Empty", "A", "FC01", "2", "valid1", "valid2", "none", sep="\t", file=inputs)
+            for sample, reads in cases.items():
+                print(sample, "test", sep="\t", file=samples)
+                paths = []
+                for mate, read in enumerate(reads, 1):
+                    path = (example / f"{sample} mate {mate}.gz").absolute()
+                    compressed = bytearray(gzip.compress(read.encode()))
+                    if sample == "Bad-gzip" and mate == 1:
+                        compressed[10] |= 6  # Reserved DEFLATE block type.
+                    path.write_bytes(compressed)
+                    paths.append(path)
+                print(sample, "A", "FC01", "1", *paths, "none", sep="\t", file=inputs)
+        gwflow(workflow, "run")
+        # wait can report a failed sample before the other samples finish.
+        deadline = time.monotonic() + 120
+        while True:
+            tasks = json.loads(gwflow(workflow, "status", "--json"))["tasks"]
+            if all(task["state"] in ("failed", "reusable", "blocked") for task in tasks):
+                break
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(1)
+        self.assertTrue(attempts <= {t["attempt_id"] for t in tasks if t["state"] == "reusable"})
+        results = workflow / "results"
+        reads = samtools_view(results / "Good", sif, "alignment.bam")
+        self.assertCountEqual([line.split("\t")[0] for line in reads],
+                              ["A_01_1", "A_01_1", "next", "next"])
+        self.rejected(workflow, "failed", "wait", "--timeout", "30")
+        logs = "\n".join(p.read_text() for p in (workflow / ".gwf/logs").rglob("*.stderr")
+                         if p.is_file())
+        self.assertCountEqual([path.parent.name for path in results.rglob("alignment.bam")],
+                              ["S1", "Good"])
+        for sample, reason in (("Mismatch", "identifiers"), ("Reversed", "mate label"),
+                               ("WrongLabel", "mate label"), ("Unequal", "record counts"),
+                               ("Empty", "empty"), ("Bad-gzip", "invalid block type")):
+            self.assertTrue(any(f"Batch incomplete [{sample}]" in line and reason in line
+                                for line in logs.splitlines()), logs)
+
+    def check_alignment(self, result, sif, expected):
+        self.assertTrue((result / "alignment.bam.bai").is_file())
+
+        lines = samtools_view(result, sif, "-h", "alignment.bam")
+        self.assertIn("SO:coordinate", lines[0].split("\t"))
+        groups = [dict(field.split(":", 1) for field in line.split("\t")[1:])
+                  for line in lines if line.startswith("@RG\t")]
+        self.assertCountEqual([group["ID"] for group in groups],
+                              [":".join(group) for group in expected])
+        for group in groups:
+            sample, library, _, _ = group["ID"].split(":")
+            self.assertEqual((group["SM"], group["LB"], group["PL"]),
+                             (sample, library, "ILLUMINA"))
+            self.assertNotIn("BC", group)
+        alignments = [line.split("\t") for line in lines if not line.startswith("@")]
+        self.assertEqual([int(row[3]) for row in alignments], [471] * 4 + [721] * 4)
+        observed = []
+        for row in alignments:
+            group, = (tag[5:] for tag in row[11:] if tag.startswith("RG:Z:"))
+            observed.append((row[0], group, int(row[1]) & 0xD1, row[2], row[3], row[5]))
+        self.assertCountEqual(observed, [
+            (name, ":".join(group), flags, "synthetic1", pos, "100M")
+            for group, name in expected.items() for flags, pos in [(65, "471"), (145, "721")]
+        ])
+        hits = samtools_view(result, sif, "alignment.bam", "synthetic1:501-540")
+        self.assertCountEqual([line.split("\t")[0] for line in hits], expected.values())
 
 
 if __name__ == "__main__":

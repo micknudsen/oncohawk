@@ -1,10 +1,10 @@
-"""Check the staged test batch before submitting any work."""
+"""Align each sample after checking the whole staged batch."""
 
 from pathlib import Path
 
 from gwflow import Workflow
 
-from oncohawk.analysis import validate_batch
+from oncohawk.alignment import analyze
 
 gwf = Workflow()
-validate_batch(Path(__file__).resolve().parents[1])
+analyze(gwf, Path(__file__).resolve().parents[1])
