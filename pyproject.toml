@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oncohawk"
+version = "0.1.0.dev0"
+description = "Synthetic tumor-only whole-genome workflows for gwflow"
+requires-python = ">=3.12,<3.13"
+license = "MIT"
+dependencies = ["gwflow>=1.2.0,<2"]
+
+[project.scripts]
+oncohawk = "oncohawk.cli:main"
+
+[tool.setuptools.package-data]
+oncohawk = ["data/test/*", "data/test/reads/*", "data/test/reference/workflow.py"]

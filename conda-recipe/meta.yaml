@@ -1,0 +1,36 @@
+{% set project = load_file_data("../pyproject.toml", from_recipe_dir=True)["project"] %}
+
+package:
+  name: {{ project["name"] }}
+  version: {{ project["version"] }}
+
+source:
+  path: ..
+
+build:
+  number: 0
+  noarch: python
+  entry_points:
+    - oncohawk = oncohawk.cli:main
+  script: {{ PYTHON }} -m pip install . --no-deps --no-build-isolation
+
+requirements:
+  host:
+    - python >=3.12,<3.13
+    - pip
+    - setuptools >=77
+  run:
+    - python >=3.12,<3.13
+    - gwflow >=1.2.0,<2
+
+test:
+  imports:
+    - oncohawk
+    - oncohawk.reference
+  commands:
+    - oncohawk stage test example
+
+about:
+  summary: {{ project["description"] }}
+  license: MIT
+  license_file: LICENSE

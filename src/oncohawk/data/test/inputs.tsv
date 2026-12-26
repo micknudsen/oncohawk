@@ -1,0 +1,5 @@
+sample	library	flowcell	lane	r1	r2	adapters
+S1	A	FC01	1	reads/A_01_1_R1.fastq	reads/A_01_1_R2.fastq	none
+S1	A	FC01	2	reads/A_01_2_R1.fastq	reads/A_01_2_R2.fastq	none
+S1	A	FC02	1	reads/A_02_1_R1.fastq	reads/A_02_1_R2.fastq	none
+S1	B	FC02	1	reads/B_02_1_R1.fastq	reads/B_02_1_R2.fastq	none

@@ -8,26 +8,90 @@ with real bioinformatics tools and one synthetic preset. The expected
 result is **2× depth at every base of the selected exon**, with four
 overlapping reads still present in the sample BAM.
 
-## Test inputs
+## Build and check the package
 
-Keep a small synthetic reference and matching annotation in the repository.
-Choose one exon of a versioned transcript, for example exon 2 of
-`TEST_TX.1`. Record the expected BED interval and per-base depth
-independently of the programs that produce the outputs.
+The current prototype stops after verifying the reference sources. Indexing,
+knowledge preparation, and sample analysis are still pending. The expectations
+below describe the full milestone.
 
-List `S1` once in `samples.tsv` with the test preset in `presets`.
-Supply one paired FASTQ input per row in [`inputs.tsv`](adr/0011-start-from-unaligned-paired-end-reads.md#sample-and-input-sheets).
+Use Linux x86-64, Bash, Git, GNU coreutils, and Conda. From the repository
+root, build **committed HEAD** and run the same installed example as CI.
 
-| Sample | Library | Flow cell | Lane |
-| --- | --- | --- | --- |
-| S1 | A | FC01 | 1 |
-| S1 | A | FC01 | 2 |
-| S1 | A | FC02 | 1 |
-| S1 | B | FC02 | 1 |
+```sh
+conda create -y -n oncohawk-build --override-channels -c conda-forge python=3.12 conda-build
+conda activate oncohawk-build
+work=$(mktemp -d)
+bash scripts/check-package.sh "$work/qualification"
+```
 
-Give each row one uniquely named pair with the same fragment endpoints
-and orientation as the other three. One mate of each pair spans the
-entire target exon. Its partner and all other reads lie outside the exon.
+[The check](../scripts/check-package.sh) builds one local Conda package
+and verifies its SHA-256 against the installed package in each fresh
+environment. It runs [one acceptance test](../tests/acceptance.py) outside
+the checkout with gwflow 1.2.0 and the latest stable 1.x version from
+MOMA-AUH. Both environments use Python 3.12. Find the Git revision,
+package checksum, explicit Conda environment files, and logs in
+`$work/qualification`. CI uploads these files and the package together.
+
+## Run the installed example by hand
+
+Use the environment from the latest-version check. Choose a new destination
+for each example. Staging refuses to overwrite an existing directory.
+
+```sh
+conda activate "$work/qualification/latest"
+cd "$work"
+oncohawk stage test example
+cd example/reference
+gwflow config set backend local
+gwflow workers -n 2 --max-memory 2g
+```
+
+Keep the workers running. In a second terminal, activate the same environment
+and enter the same `example/reference` directory. Run the following commands.
+
+```sh
+gwflow run
+gwflow wait --interval 1
+gwflow status --json
+ls results/verified-sources
+gwflow clean --delete
+gwflow run
+gwflow wait --interval 1
+gwflow status --json
+```
+
+The retained FASTA and GTF in `results/verified-sources/` survive cleanup.
+These files are unindexed source copies. No completed reference bundle is
+available yet. Compare the attempt IDs in the two reports to verify reuse.
+Stop the workers with Ctrl+C. Preparation checks both source files against
+installed SHA-256 values before reuse and verifies new copies before retaining
+them. The automated test also changes each source without changing its size
+or modification time, checks for a checksum error, then restores the inputs
+with new modification times and verifies a fresh attempt.
+
+## Test inputs and independent expectations
+
+The [test preset](../src/oncohawk/data/test) includes `synthetic-v1.fa`,
+`synthetic-v1.gtf`, and `knowledge.json`. The definition selects exon 2 of
+`TEST_TX.1`. Its one-based, inclusive coordinates are **501–540**.
+The expected zero-based, half-open BED interval is `synthetic1 500 540`.
+
+The sample sheet lists `S1` once under `test`. Each row in
+[`inputs.tsv`](adr/0011-start-from-unaligned-paired-end-reads.md#sample-and-input-sheets)
+selects `none` for adapters and a distinct pair of plain FASTQs.
+
+| Sample | Library | Flow cell | Lane | Fragment |
+| --- | --- | --- | --- | --- |
+| S1 | A | FC01 | 1 | `A_01_1` |
+| S1 | A | FC01 | 2 | `A_01_2` |
+| S1 | A | FC02 | 1 | `A_02_1` |
+| S1 | B | FC02 | 1 | `B_02_1` |
+
+For each fragment, R1 spans `[470, 570)` on the forward strand and R2
+spans `[720, 820)` on the reverse strand. These four R1 reads cover all
+40 target bases. No other reads overlap the exon. Expect two duplicate
+pairs in A and zero in B. At **each** target base, expect raw depth 4
+and reported depth 2, one read per library.
 
 ## Workflow acceptance checks
 
