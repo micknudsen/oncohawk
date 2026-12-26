@@ -10,9 +10,10 @@ overlapping reads still present in the sample BAM.
 
 ## Build and check the package
 
-The current prototype prepares an indexed reference bundle. Knowledge
-preparation and sample analysis are still pending. The expectations below
-describe the full milestone.
+The current prototype prepares an indexed reference bundle, resolves an
+exon against its annotation, and stages the analysis images. Sample
+analysis is still pending. The expectations below describe the full
+milestone.
 
 Use Linux x86-64, Bash, Git, GNU coreutils, and Conda. First
 [prepare the local SIFs](#check-the-prototype-tools). In the same shell,
@@ -146,6 +147,57 @@ The installed example also exercises a changed preparation with
 `prepare_reference(..., bwa_algorithm="rb2")`. This creates a separate
 identity and preserves the original indexes.
 
+### Prepare the knowledge bundle
+
+Keep the same environment and absolute `ONCOHAWK_IMAGES` path. In the first
+terminal, start a separate worker pool from `example/reference`.
+
+```sh
+cd ../knowledge
+gwflow config set backend local
+gwflow workers -n 2 --max-memory 2g
+```
+
+In the second terminal, also start from `example/reference`.
+
+```sh
+cd ../knowledge
+cat ../knowledge.json
+gwflow run
+gwflow wait --interval 1
+gwflow status --json
+cat results/knowledge/report.json
+cat ../bundles/knowledge/*/manifest.json
+cat ../bundles/knowledge/*/target.bed
+ls ../images/*/image.sif
+gwflow run
+gwflow wait --interval 1
+gwflow status --json
+```
+
+Compare attempt IDs again, then stop the workers. Knowledge preparation
+requires the exact verified reference, including its indexes. It checks
+the staged definition against the installed one and requires one matching
+exon in the bundled GTF. The BED start is the GTF start minus one. The
+end coordinate retains its numeric value.
+
+The knowledge manifest uses the same identity calculation as the reference
+manifest. Its plan includes the reference identity, transcript version,
+exon number, and preparation version. Resolution uses Python in the
+installed package. Bump the preparation version for software changes
+affecting resolution. A new release selecting a different exon gets a
+separate bundle. The installed check simulates this with exon 3 and
+verifies that both the original BED and reference indexes survive.
+
+Knowledge preparation stages BWA, SAMtools, and Cutadapt from the trusted
+local supply into `example/images/<sha256>/image.sif`. Each
+`example/images/<recipe fingerprint>.json` records the tool and SIF digest.
+Every invocation checks the SIF checksums and embedded recipes, including
+when gwflow reuses a completed attempt. A staged copy works without the
+original supply. A missing copy needs the trusted local supply again.
+A damaged copy stops preparation. Changing only an analysis image leaves
+both bundle identities intact.
+
 ## Test inputs and independent expectations
 
 The [test preset](../src/oncohawk/data/test) includes `synthetic-v1.fa`,
@@ -174,7 +226,7 @@ and reported depth 2, one read per library.
 
 - [x] **Prepare reference bundle.** Build the reference and alignment
   indexes. Repeat preparation and verify reuse of the unchanged bundle.
-- [ ] **Prepare knowledge bundle.** Resolve the human-readable exon
+- [x] **Prepare knowledge bundle.** Resolve the human-readable exon
   definition against the prepared reference. Compare the BED interval
   with the expected coordinates. Verify reuse on a second preparation
   and confirm the analysis images are available locally.

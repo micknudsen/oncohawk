@@ -48,6 +48,11 @@ def prepare(directory):
     return {t["attempt_id"] for t in tasks}
 
 
+def snapshot(directory):
+    return {p.name: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes())
+            for p in directory.iterdir()}
+
+
 def rows(sheet):
     with sheet.open() as stream:
         return list(csv.reader(stream, delimiter="\t"))
@@ -92,6 +97,10 @@ class InstalledExample(unittest.TestCase):
                 self.assertEqual(separator, "+")
                 self.assertEqual(len(sequence), len(quality))
 
+        retained = self.check_reference(example, mates)
+        self.check_knowledge(example, retained)
+
+    def check_reference(self, example, mates):
         reference = example / "reference"
         with local_workers(reference):
             original = prepare(reference)
@@ -167,11 +176,7 @@ class InstalledExample(unittest.TestCase):
             self.rejected(reference, retained.name)
             missing.rename(retained)
 
-        def snapshot():
-            return {p.name: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes())
-                    for p in retained.iterdir()}
-
-        unchanged = snapshot()
+        unchanged = snapshot(retained)
         second = example / "second-reference"
         second.mkdir()
         shutil.copyfile(reference / "workflow.py", second / "workflow.py")
@@ -179,7 +184,7 @@ class InstalledExample(unittest.TestCase):
             prepare(second)
             report = json.loads((second / "results/reference/report.json").read_text())
             self.assertEqual(report, {"identity": retained.name, "action": "reused"})
-            self.assertEqual(snapshot(), unchanged)
+            self.assertEqual(snapshot(retained), unchanged)
             backup = index.rename(example / "backup")
             self.rejected(second, index.name)
             self.assertFalse(index.exists())
@@ -205,7 +210,7 @@ class InstalledExample(unittest.TestCase):
             new = json.loads((changed / "manifest.json").read_text())
             self.assertEqual(changed.name, new["identity"])
             self.assertEqual(new["plan"]["bwa_algorithm"], "rb2")
-            self.assertEqual(snapshot(), unchanged)
+            self.assertEqual(snapshot(retained), unchanged)
 
         # Move the completed bundle away from the inputs and both histories.
         moved = retained.rename(retained.name)
@@ -221,6 +226,117 @@ class InstalledExample(unittest.TestCase):
         finally:
             hidden.rename(example)
             moved.rename(retained)
+        return retained
+
+    def check_staged_images(self, example, workflow, original):
+        supplied = Path(os.environ["ONCOHAWK_IMAGES"])
+        staged = example / "images"
+        images = {}
+        for tool in ("bwa", "samtools", "cutadapt"):
+            record = json.loads((supplied / tool / "image.json").read_text())
+            self.assertEqual(json.loads((staged / (record["fingerprint"] + ".json")).read_text()),
+                             record)
+            path = staged / record["sha256"] / "image.sif"
+            self.assertFalse(path.is_symlink())
+            with path.open("rb") as stream:
+                self.assertEqual(hashlib.file_digest(stream, "sha256").hexdigest(), record["sha256"])
+            images[tool] = path
+
+        absent = str(Path("absent-supply").resolve())
+        subprocess.run(["gwflow", "-b", "local", "run"], cwd=workflow, check=True,
+                       env={**os.environ, "ONCOHAWK_IMAGES": absent})
+        # A checksum from another valid local SIF must not satisfy this recipe.
+        record = json.loads((supplied / "cutadapt/image.json").read_text())
+        catalog = staged / (record["fingerprint"] + ".json")
+        catalog.write_text(json.dumps({**record, "sha256": images["bwa"].parent.name}))
+        self.rejected(workflow, "recipe", ONCOHAWK_IMAGES=absent)
+        catalog.write_text(json.dumps(record))
+        cutadapt = images["cutadapt"]
+        cutadapt.unlink()
+        self.rejected(workflow, "cutadapt", ONCOHAWK_IMAGES=absent)
+        cutadapt.write_bytes(b"damaged")
+        self.rejected(workflow, "SIF checksum")
+        self.assertEqual(cutadapt.read_bytes(), b"damaged")
+        cutadapt.unlink()
+        self.assertEqual(prepare(workflow), original)
+        self.assertTrue(cutadapt.is_file())
+
+    def check_knowledge(self, example, reference):
+        workflow = example / "knowledge"
+        with local_workers(workflow):
+            missing = reference.rename("hidden-reference")
+            self.rejected(workflow, reference.name)
+            self.assertFalse(reference.exists())
+            missing.rename(reference)
+            manifest = reference / "manifest.json"
+            saved = manifest.read_bytes()
+            manifest.write_text(json.dumps({**json.loads(saved), "identity": "0" * 64}))
+            self.rejected(workflow, "Incompatible reference")
+            manifest.write_bytes(saved)
+            unchanged = snapshot(reference)
+            original = prepare(workflow)
+            bundles = example / "bundles/knowledge"
+            bundle, = bundles.iterdir()
+            result = json.loads((workflow / "results/knowledge/report.json").read_text())
+            self.assertEqual(result, {"identity": bundle.name, "action": "built"})
+            manifest = json.loads((bundle / "manifest.json").read_text())
+            self.assertEqual(manifest["identity"], bundle.name)
+            plan = {
+                "reference": reference.name,
+                "definition": {"transcript": "TEST_TX.1", "exon": 2},
+                "preparation": "knowledge-v1",
+            }
+            self.assertEqual(manifest["plan"], plan)
+            self.assertEqual(bundle.name, hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest())
+            bed = bundle / "target.bed"
+            self.assertEqual(bed.read_bytes(), b"synthetic1\t500\t540\n")
+            self.assertEqual(manifest["sha256"], {
+                "target.bed": hashlib.sha256(bed.read_bytes()).hexdigest()
+            })
+            pristine = snapshot(bundle)
+            self.check_staged_images(example, workflow, original)
+            self.assertEqual(snapshot(bundle), pristine)
+            missing = bundle.rename("hidden-knowledge")
+            self.rejected(workflow, bundle.name)
+            missing.rename(bundle)
+            saved = bed.read_bytes()
+            bed.write_bytes(b"synthetic1\t501\t540\n")
+            self.rejected(workflow, "checksum")
+            bed.write_bytes(saved)
+            pristine = snapshot(bundle)
+
+            definition = example / "knowledge.json"
+            default = definition.read_bytes()
+            definition.write_text('{"transcript": "TEST_TX.2", "exon": 2}')
+            self.rejected(workflow, "Unknown target TEST_TX.2")
+            definition.write_text('{"transcript": "TEST_TX.1", "exon": 2, "exon": 3}')
+            self.rejected(workflow, "Ambiguous target")
+            definition.write_text('{"transcript": "TEST_TX.1", "exon": 3}')
+            self.rejected(workflow, "installed definition")
+            definition.write_bytes(default)
+
+        # A new release may select another exon from the same reference.
+        second = example / "second-knowledge"
+        second.mkdir()
+        (second / "workflow.py").write_text(
+            "from pathlib import Path\n"
+            "from gwflow import Workflow\n"
+            "from oncohawk.knowledge import prepare_knowledge\n"
+            "gwf = Workflow()\n"
+            "root = Path(__file__).resolve().parents[1]\n"
+            "prepare_knowledge(gwf, root, definition=root / 'knowledge.json')\n"
+        )
+        with local_workers(second):
+            prepare(second)
+            report = json.loads((second / "results/knowledge/report.json").read_text())
+            self.assertEqual(report, {"identity": bundle.name, "action": "reused"})
+            definition.write_text('{"transcript": "TEST_TX.1", "exon": 3}')
+            prepare(second)
+            changed, = set(bundles.iterdir()) - {bundle}
+            self.assertEqual((changed / "target.bed").read_bytes(), b"synthetic1\t1550\t1630\n")
+            definition.write_bytes(default)
+        self.assertEqual(snapshot(reference), unchanged)
+        self.assertEqual(snapshot(bundle), pristine)
 
 
 if __name__ == "__main__":

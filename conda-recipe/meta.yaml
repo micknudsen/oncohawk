@@ -27,6 +27,7 @@ test:
   imports:
     - oncohawk
     - oncohawk.images
+    - oncohawk.knowledge
     - oncohawk.reference
   commands:
     - oncohawk stage test example
