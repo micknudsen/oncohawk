@@ -61,6 +61,10 @@ def verify_reference(directory, plan):
     digests = manifest["sha256"]
     if set(digests) != set(SOURCES) | set(INDEXES):
         raise ValueError(f"Wrong reference inventory: {path}")
+    # BWA can prefer unlisted alternate indexes to the verified files.
+    for entry in directory.iterdir():
+        if entry != path and entry.name not in digests:
+            raise ValueError(f"Unexpected reference bundle entry: {entry}")
     for name, expected in digests.items():
         file = directory / name
         if file.is_symlink() or not file.is_file():

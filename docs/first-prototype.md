@@ -132,7 +132,8 @@ of the input copies, SIFs, and gwflow history. Preparation checks the
 installed source digests, verifies exon bounds, fetches the indexed contig,
 and aligns a probe before publishing a new directory by atomic rename.
 Each preparation checks the manifest, identity, and SHA-256 of every
-required file before reuse. A missing or damaged file stops preparation.
+required file before reuse. A missing, damaged, or unexpected file stops
+preparation.
 Preserve the affected directory for investigation.
 
 The identity is the SHA-256 of the manifest's `plan` serialized in Python

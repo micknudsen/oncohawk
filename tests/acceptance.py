@@ -184,6 +184,12 @@ class InstalledExample(unittest.TestCase):
             self.rejected(second, index.name)
             self.assertFalse(index.exists())
             backup.rename(index)
+            # BWA can prefer a competing .64 index to the verified files.
+            stray = retained / "synthetic-v1.fa.64.bwt"
+            stray.write_bytes(b"unexpected")
+            self.rejected(second, stray.name)
+            self.assertEqual(stray.read_bytes(), b"unexpected")
+            stray.unlink()
 
             # A release that changes the BWA indexing algorithm must also
             # invalidate the preparation report in an existing workflow.
