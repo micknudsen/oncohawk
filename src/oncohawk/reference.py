@@ -1,7 +1,5 @@
 """Build the synthetic reference outside gwflow's managed storage."""
 
-import fcntl
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,11 +7,11 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 
 from gwflow import Task, task_template
 
-from oncohawk.images import RECIPES, checksum, verified_image
+from oncohawk.bundles import check_existing, identity, publish_bundle, read_json
+from oncohawk.images import RECIPES, checksum, verified_image, verify_recipe
 
 FASTA = "synthetic-v1.fa"
 ANNOTATION = "synthetic-v1.gtf"
@@ -37,10 +35,6 @@ def reference_plan(bwa_algorithm=DEFAULT_ALGORITHM):
     }
 
 
-def identity(plan):
-    return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
-
-
 def verify_sources(directory):
     for name, digest in SOURCES.items():
         path = directory / name
@@ -54,7 +48,7 @@ def verify_reference(directory, plan):
     path = directory / "manifest.json"
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"Missing regular manifest: {path}")
-    manifest = json.loads(path.read_text())
+    manifest = read_json(path)
     if (not isinstance(manifest, dict) or manifest.get("identity") != identity(plan)
             or manifest.get("plan") != plan or not isinstance(manifest.get("sha256"), dict)):
         raise ValueError(f"Incompatible reference manifest: {path}")
@@ -81,10 +75,8 @@ def build(directory, sources, images, plan):
     commands = {}
     for tool in TOOLS:
         image = verified_image(images, tool)
-        command = ["apptainer", "exec", "--cleanenv", image]
-        if subprocess.check_output([*command, "cat", "/opt/fingerprint"]) != RECIPES[tool].encode():
-            raise ValueError(f"{image}: embedded recipe mismatch")
-        commands[tool] = [*command, tool]
+        verify_recipe(image, tool)
+        commands[tool] = ["apptainer", "exec", "--cleanenv", image, tool]
 
     def run(tool, *args, data=None):
         return subprocess.check_output([*commands[tool], *args], cwd=directory, input=data, text=True)
@@ -115,23 +107,8 @@ def publish(sources, images, bundle, algorithm):
     plan = reference_plan(algorithm)
     if bundle.name != identity(plan):
         raise ValueError("Reference plan changed after submission")
-    root = bundle.parent
-    root.mkdir(exist_ok=True, parents=True)
-    with (root.parent / f".{bundle.name}.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if bundle.exists() or bundle.is_symlink():
-            verify_reference(bundle, plan)
-            action = "reused"
-        else:
-            with tempfile.TemporaryDirectory(dir=root) as work:
-                staged = Path(work) / "bundle"
-                staged.mkdir()
-                build(staged, sources, images, plan)
-                verify_reference(staged, plan)
-                staged.rename(bundle)
-            action = "built"
-    report = {"identity": bundle.name, "action": action}
-    Path("report.json").write_text(json.dumps(report, indent=2) + "\n")
+    publish_bundle(bundle, lambda staged: build(staged, sources, images, plan),
+                   lambda staged: verify_reference(staged, plan))
 
 
 @task_template
@@ -153,16 +130,11 @@ def prepare_reference(gwf, directory, *, bwa_algorithm=DEFAULT_ALGORITHM):
     root = directory / "bundles" / "reference"
     plan = reference_plan(bwa_algorithm)
     bundle = root / identity(plan)
-    report = Path(gwf.working_dir) / gwf.results_root / "reference/report.json"
     try:
         verify_sources(directory)
         for tool in TOOLS:
             verified_image(images, tool)
-        # A reusable gwflow report alone cannot prove the external bundle still exists.
-        if bundle.exists() or bundle.is_symlink():
-            verify_reference(bundle, plan)
-        elif report.exists() and json.loads(report.read_text())["identity"] == bundle.name:
-            raise ValueError(f"Missing prepared reference bundle: {bundle}")
+        check_existing(gwf, bundle, lambda path: verify_reference(path, plan))
     except (OSError, ValueError) as error:
         raise SystemExit(str(error)) from error
     gwf.task(index_reference(directory, images, bundle, bwa_algorithm), result_dir="reference")
