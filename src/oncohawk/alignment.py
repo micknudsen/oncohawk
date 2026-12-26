@@ -18,8 +18,10 @@ from gwflow import Task, task_template
 
 from oncohawk.analysis import GROUP, validate_batch
 from oncohawk.bundles import identity
+from oncohawk.depth import exon_depth
 from oncohawk.downloads import store_root
 from oncohawk.images import image_path
+from oncohawk.knowledge import knowledge_plan
 from oncohawk.reference import FASTA, INDEXES, reference_plan
 
 # Bump this command argument when processing changes affect the retained files.
@@ -156,7 +158,8 @@ def alignment(rows, reference, images):
 
 
 def analyze(gwf, directory):
-    samples = validate_batch(directory)
+    knowledge = knowledge_plan()
+    samples = validate_batch(directory, knowledge)
     reference = directory / "bundles/reference" / identity(reference_plan())
     downloads = store_root(directory)
     images = {tool: str(image_path(downloads, tool)) for tool in ("bwa", "samtools")}
@@ -165,7 +168,9 @@ def analyze(gwf, directory):
         if any(row["adapters"] for row in rows):
             tools["cutadapt"] = str(image_path(downloads, "cutadapt"))
         key = sample if re.fullmatch(r"[a-zA-Z0-9]{1,100}", sample) else "id_" + identity(sample)
-        gwf.task(alignment(rows, reference, tools), key=key, result_dir=key)
+        retained = gwf.task(alignment(rows, reference, tools), key=key, result_dir=key)
+        depth = exon_depth(sample, "test", knowledge, directory, retained.outputs, images["samtools"])
+        gwf.task(depth, key=key, result_dir=f"exon-depth/{key}/test")
 
 
 if __name__ == "__main__":

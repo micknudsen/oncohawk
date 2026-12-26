@@ -18,6 +18,7 @@ import unittest
 from unittest.mock import patch
 
 from gwf.backends.local import get_socket_path
+import oncohawk
 
 
 @contextmanager
@@ -590,9 +591,48 @@ class InstalledExample(unittest.TestCase):
                 attempts = prepare(workflow)
             self.check_alignment(workflow / "results/S1", sif, expected)
             self.assertEqual(prepare(workflow), attempts)
+            self.check_changed_target(example, attempts)
+            self.check_depth_failure(workflow, knowledge)
+            attempts = prepare(workflow)
+            self.check_depth(workflow / "results", "S1", 2, range(501, 541), 2)
             self.check_trimming(example, sif)
             self.check_mixed_batch(example, attempts, sif)
             self.assertFalse(requests)
+
+    def check_changed_target(self, example, attempts):
+        workflow = example / "analysis"
+        results = workflow / "results"
+        alignment = snapshot(results / "S1")
+        # Simulate the same alternate release as in knowledge preparation,
+        # without modifying either the installation or any prepared bundle.
+        release = (example / "alternate-release").resolve()
+        package = shutil.copytree(Path(oncohawk.__file__).parent, release / "oncohawk")
+        shutil.copyfile(example / "second-knowledge/release-definition.json",
+                        package / "data/test/knowledge.json")
+        with patch.dict(os.environ, PYTHONPATH=str(release), ONCOHAWK_VERIFY_CHECKSUMS="1"):
+            changed = prepare(workflow)
+        self.assertTrue(attempts & changed)
+        self.assertEqual(snapshot(results / "S1"), alignment)
+        self.check_depth(results, "S1", 3, range(1551, 1631), 0)
+
+    def check_depth_failure(self, workflow, knowledge):
+        # A readable but damaged BED passes routine preflight. The depth
+        # calculation must fail and withhold even the previous result.
+        bed = knowledge / "target.bed"
+        original = bed.rename("saved-target.bed")
+        try:
+            # SAMtools exits successfully but stops at contig position 2000.
+            bed.write_text("synthetic1\t1998\t2005\n")
+            gwflow(workflow, "run")
+            self.rejected(workflow, "failed", "wait", "--interval", "1", "--timeout", "120")
+            tasks = json.loads(gwflow(workflow, "status", "--json"))["tasks"]
+            self.assertIn("failed", [task["state"] for task in tasks])
+            self.assertFalse((workflow / "results/exon-depth/S1/test/depth.tsv").exists())
+            logs = (workflow / ".gwf/logs").rglob("*.stderr")
+            self.assertTrue(any("Batch incomplete [S1]" in path.read_text()
+                                for path in logs if path.is_file()))
+        finally:
+            original.replace(bed)
 
     def check_trimming(self, example, sif):
         workflow = example / "analysis"
@@ -692,6 +732,7 @@ class InstalledExample(unittest.TestCase):
         reads = samtools_view(results / "Good", sif, "alignment.bam")
         self.assertCountEqual([line.split("\t")[0] for line in reads],
                               ["A_01_1", "A_01_1", "next", "next"])
+        self.check_depth(results, "Good", 2, range(501, 541), 1)
         self.rejected(workflow, "failed", "wait", "--timeout", "30")
         logs = "\n".join(p.read_text() for p in (workflow / ".gwf/logs").rglob("*.stderr")
                          if p.is_file())
@@ -734,6 +775,24 @@ class InstalledExample(unittest.TestCase):
         self.assertCountEqual(marked.values(), [2, 2])
         hits = samtools_view(result, sif, "alignment.bam", "synthetic1:501-540")
         self.assertCountEqual([line.split("\t") for line in hits], alignments[:4])
+
+        # All CIGARs above are 100M, so each read covers 100 consecutive bases.
+        libraries = {name: group[1] for group, name in expected.items()}
+        for position in range(501, 541):
+            spanning = [row for row in alignments if int(row[3]) <= position < int(row[3]) + 100]
+            self.assertEqual(len(spanning), 4, position)
+            counted = [libraries[row[0]] for row in spanning if not int(row[1]) & 0x400]
+            self.assertCountEqual(counted, ["A", "B"], position)
+        self.check_depth(result.parent, "S1", 2, range(501, 541), 2)
+
+    def check_depth(self, results, sample, exon, positions, depth):
+        header, *observed = rows(results / "exon-depth" / sample / "test/depth.tsv")
+        self.assertEqual(header, ["sample", "preset", "transcript", "exon",
+                                  "contig", "position", "depth"])
+        self.assertEqual(observed, [
+            [sample, "test", "TEST_TX.1", str(exon), "synthetic1", str(pos), str(depth)]
+            for pos in positions
+        ])
 
 
 if __name__ == "__main__":
