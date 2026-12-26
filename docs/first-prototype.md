@@ -11,9 +11,9 @@ overlapping reads still present in the sample BAM.
 ## Build and check the package
 
 The current prototype prepares an indexed reference bundle, resolves an
-exon against its annotation, stages the analysis images, and validates
-the batch offline. Read processing is pending. The expectations below
-describe the full milestone.
+exon against its annotation, stages the analysis images, and aligns
+paired reads offline. Trimming, duplicate marking, and depth reporting
+are pending. The expectations below describe the full milestone.
 
 Use Linux x86-64, Bash, Git, GNU coreutils, and Conda. First
 [prepare the local SIFs](#check-the-prototype-tools). In the same shell,
@@ -237,7 +237,7 @@ including when gwflow reuses a completed attempt. If an analysis SIF is
 missing, rerun knowledge preparation with a [source for that image](#share-verified-downloads).
 Restoring an analysis image leaves both bundle identities intact.
 
-### Validate the batch offline
+### Validate and align the batch offline
 
 Start the third workflow from `example/knowledge` after both preparations
 succeed. Keep the same `ONCOHAWK_DOWNLOADS` setting and Conda environment.
@@ -254,12 +254,12 @@ In the second terminal, also start from `example/knowledge`.
 cd ../analysis
 gwflow status --json
 gwflow run --dry-run
-gwflow run
-ONCOHAWK_VERIFY_CHECKSUMS=1 gwflow run --dry-run
+ONCOHAWK_VERIFY_CHECKSUMS=1 gwflow run
+gwflow wait --interval 1
+gwflow status --json
 ```
 
-Each command checks the whole batch before submission. A valid example
-currently returns success with no tasks. To see the diagnostics, repeat
+The workflow checks the whole batch before submission. To see the diagnostics, repeat
 a row in `../inputs.tsv` and rerun. Correct all reported problems before
 retrying. Stop the workers with Ctrl+C.
 
@@ -276,7 +276,9 @@ retrying. Stop the workers with Ctrl+C.
 - Set `adapters` on every row. Choose `none`, the synthetic catalog alias
   `test-v1` (`ACGTACGT+TGCATGCA`), or two nonempty sequences joined by
   `+` in R1 then R2 order. The prototype accepts A, C, G, T, and N in
-  either case. Omit sample indexes from both sheets.
+  either case. Use `none` for alignment in this version. Choosing an adapter
+  passes validation but fails during processing until trimming is available.
+  Omit sample indexes from both sheets.
 
 Analysis checks both manifests against the installed plans, checks the
 bundle inventories, and requires readable files and local SIFs at the
@@ -285,6 +287,45 @@ files. Routine startup can miss truncated or changed contents. Set
 `ONCOHAWK_VERIFY_CHECKSUMS=1` to verify every bundle payload and local
 SIF against its SHA-256 digest. Leave it unset or use `0` for routine
 checks. Both preparations always verify checksums.
+
+### Inspect the alignment
+
+Supply plain or gzip-compressed four-line Illumina FASTQ records. As it
+streams each pair to BWA-MEM, Oncohawk checks that each row has at least
+one pair and the files have the same counts and identifiers in order.
+Mate labels such as `/1` or ` 2:N:0:1` must match the column when present.
+Unlabeled reads are accepted. A failed sample leaves the batch incomplete.
+`gwflow wait` returns a failure and may exit while other samples continue.
+Keep workers running, inspect `gwflow status --json`, and use `gwflow logs`
+to locate the failed job's stderr. Check the current attempt succeeded
+before interpreting files, since an earlier run may have left results.
+
+From `example/analysis`, inspect both retained files and query the exon.
+
+```sh
+samtools=$(python -c 'from oncohawk.images import pin; print(pin("samtools")["sha256"])')
+sif=$(realpath "${ONCOHAWK_DOWNLOADS:-../downloads}/$samtools/image.sif")
+(
+    cd results/S1
+    ls alignment.bam alignment.bam.bai
+    apptainer exec --cleanenv "$sif" samtools view -h alignment.bam
+    apptainer exec --cleanenv "$sif" samtools view alignment.bam synthetic1:501-540
+)
+```
+
+The coordinate-sorted BAM contains both mates of each fragment below.
+The query returns the four R1 reads. Each read group ID joins sample,
+library, flow cell, and lane with colons. Each component, SM, and LB uses
+URL percent encoding to preserve special characters. The platform is
+ILLUMINA and no BC field is present.
+
+Each sample has its own task. Up to 100 ASCII letters and digits form a
+literal sample key such as `S1`. Other identifiers use `id_` followed by
+the SHA-256 digest of the JSON-encoded sample name. The key identifies
+the sample's results directory and the suffix in the task list. Only
+that sample's input rows, read files, reference and indexes, and local
+BWA and SAMtools images enter the alignment. The list of requested presets,
+knowledge bundle, and unrelated input rows stay outside the task.
 
 ## Test inputs and independent expectations
 
@@ -324,11 +365,13 @@ and reported depth 2, one read per library.
 - [x] **Validate offline.** Check both sheets, bundles, and staged images
   together, report independent errors, and verify that a rejected batch
   leaves no analysis attempts.
-- [ ] **Run Oncohawk offline.** Use both prepared bundles and the two
+- [x] **Align offline.** Use both prepared bundles and the two
   input sheets. Apply the [agreed input checks](adr/0010-validate-the-whole-batch-before-submission.md#first-prototype),
-  process and align the reads, then mark duplicates per library.
-  Retain the coordinate-sorted BAM and BAI. Analysis must perform
+  check both mates and their read groups, and query the retained
+  coordinate-sorted BAM through its BAI. Analysis must perform
   [no downloads](adr/0008-keep-downloads-in-bundle-preparation.md).
+- [ ] **Trim and mark duplicates.** Apply the selected adapter choices
+  and mark duplicates per library.
 
 ## Result checks
 
