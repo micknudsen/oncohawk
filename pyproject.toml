@@ -14,4 +14,4 @@ dependencies = ["gwflow>=1.2.0,<2"]
 oncohawk = "oncohawk.cli:main"
 
 [tool.setuptools.package-data]
-oncohawk = ["data/test/*", "data/test/reads/*", "data/test/*/workflow.py"]
+oncohawk = ["data/*.json", "data/test/*", "data/test/reads/*", "data/test/*/workflow.py"]

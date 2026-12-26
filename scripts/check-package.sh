@@ -6,10 +6,14 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(realpath -m "${1:?provide a new directory outside the checkout}")
 mkdir "$out"
 cd "$out"
-unset PYTHONPATH
+unset PYTHONPATH ONCOHAWK_DOWNLOADS ONCOHAWK_MIRROR
 git -C "$root" rev-parse HEAD > revision.txt
 mkdir source
 git -C "$root" archive HEAD pyproject.toml LICENSE conda-recipe src | tar -xf - -C source
+# Freeze the qualified file digests and any immutable registry references.
+for tool in bwa samtools cutadapt; do
+    cp "$ONCOHAWK_IMAGES/$tool/image.json" "source/src/oncohawk/data/$tool.json"
+done
 channels=(--override-channels -c MOMA-AUH -c gwforg -c conda-forge)
 conda build --no-anaconda-upload "${channels[@]}" --output-folder "$out/channel" source/conda-recipe
 packages=("$out"/channel/noarch/oncohawk-*.conda)
@@ -42,7 +46,7 @@ for mode in minimum latest; do
     mkdir "run-$mode"
     (
         cd "run-$mode"
-        conda run -p "$prefix" python -I -c 'import oncohawk, oncohawk.images, oncohawk.knowledge, oncohawk.reference'
+        conda run -p "$prefix" python -I -c 'import oncohawk, oncohawk.downloads, oncohawk.images, oncohawk.knowledge, oncohawk.reference'
         conda run --no-capture-output -p "$prefix" python -I "$root/tests/acceptance.py"
     ) 2>&1 | tee "$mode.log"
 done

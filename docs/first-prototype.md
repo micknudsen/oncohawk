@@ -64,10 +64,12 @@ Both installed-package tests inherit `ONCOHAWK_IMAGES` in CI. Each tool
 directory contains `image.sif` and `image.json`. The latter records the
 tool, recipe fingerprint, SIF SHA-256, source, PR cache key when applicable,
 and immutable registry reference when published. CI retains the JSON files
-with the package evidence. Reference preparation checks the local BWA and
-SAMtools files against these trusted records and the recipe fingerprints
-in the package. Update the [installed pins](../src/oncohawk/images.py)
-alongside recipe changes. The installed check fails on a mismatch.
+with the package evidence. The build script copies the three qualified
+records into the package as `oncohawk/data/<tool>.json`. A development
+package built with unpublished SIFs requires exactly those bytes. Keep
+PR builds and their records within that PR. Never publish them. Update
+the [installed recipe pins](../src/oncohawk/images.py) alongside recipe
+changes. The installed check fails on a mismatch.
 
 ### How CI chooses each SIF
 
@@ -125,6 +127,47 @@ create `../second-reference`, copy just `workflow.py` there, and repeat
 the worker and run steps in that directory. The new `report.json` should
 say `reused` and give the original identity.
 
+### Share verified downloads
+
+Both preparations use `example/downloads` by default. To share files
+across separately staged examples or package versions, set
+`ONCOHAWK_DOWNLOADS` to the same absolute directory in both terminals
+before preparing either bundle. Use a shared filesystem with cross-node
+`flock` and atomic rename support. Keep downloads outside the bundle
+directory and all workflow directories, including work, results, and
+execution history.
+
+| Input | Default source for the test preset | Stored file under the download directory |
+| --- | --- | --- |
+| Synthetic genome `synthetic-v1.fa` | Installed test FASTA | `<sha256>/resource` |
+| Transcript annotation `synthetic-v1.gtf` | Installed test GTF | `<sha256>/resource` |
+| Exon selection `knowledge.json` | Installed knowledge definition | `<sha256>/resource` |
+| BWA, SAMtools, and Cutadapt | Qualified local `<tool>/image.sif` or the installed immutable GHCR reference | `<sha256>/image.sif` |
+
+Preparation checks staged resource files in place. If one is missing,
+it checks the shared directory and retrieves a missing copy. Reference
+preparation stages BWA and SAMtools. Knowledge preparation stages all
+three images. You can unset `ONCOHAWK_IMAGES` once they are staged.
+For a published image, preparation can pull its pinned manifest with
+Apptainer and verify the resulting SIF against its separate file digest.
+
+To supply a mirror, set `ONCOHAWK_MIRROR` to its base URL. Serve resources
+by the filenames above and SIFs at `<tool>/image.sif`. On a miss, the
+mirror replaces the packaged data or registry as the download source.
+A supplied local SIF takes priority. A mirror or local record cannot change the
+package's expected checksums. The installed test uses a loopback HTTP
+server and the qualified test images, without requiring a public release.
+
+Each transfer holds a per-checksum lock. The holder verifies a temporary
+file before renaming it into place. Other preparations waiting for the
+same file verify it again. Keep the lock files in place. Retry a failed
+transfer by rerunning preparation. If an existing file fails verification,
+preserve it for investigation and move it aside before retrying.
+
+After both bundles are prepared, you can remove the downloaded
+`resource` files and staged FASTA, GTF, and definition. Keep the
+bundles and local SIFs available for offline analysis.
+
 ### Inspect the reference bundle
 
 Find the FASTA, GTF, SAMtools FASTA index, five BWA indexes, and manifest
@@ -169,7 +212,7 @@ gwflow status --json
 cat results/knowledge/report.json
 cat ../bundles/knowledge/*/manifest.json
 cat ../bundles/knowledge/*/target.bed
-ls ../images/*/image.sif
+ls "${ONCOHAWK_DOWNLOADS:-../downloads}"/*/image.sif
 gwflow run
 gwflow wait --interval 1
 gwflow status --json
@@ -189,14 +232,10 @@ affecting resolution. A new release selecting a different exon gets a
 separate bundle. The installed check simulates this with exon 3 and
 verifies that both the original BED and reference indexes survive.
 
-Knowledge preparation stages BWA, SAMtools, and Cutadapt from the trusted
-local supply into `example/images/<sha256>/image.sif`. Each
-`example/images/<recipe fingerprint>.json` records the tool and SIF digest.
-Every invocation checks the SIF checksums and embedded recipes, including
-when gwflow reuses a completed attempt. A staged copy works without the
-original supply. A missing copy needs the trusted local supply again.
-A damaged copy stops preparation. Changing only an analysis image leaves
-both bundle identities intact.
+Every knowledge preparation checks the SIF checksums and embedded recipes,
+including when gwflow reuses a completed attempt. If an analysis SIF is
+missing, rerun knowledge preparation with a [source for that image](#share-verified-downloads).
+Restoring an analysis image leaves both bundle identities intact.
 
 ## Test inputs and independent expectations
 
@@ -230,6 +269,9 @@ and reported depth 2, one read per library.
   definition against the prepared reference. Compare the BED interval
   with the expected coordinates. Verify reuse on a second preparation
   and confirm the analysis images are available locally.
+- [x] **Share downloads.** Check cold preparation, concurrent access,
+  failed transfers, reuse from independent directories, and restoration
+  of an analysis image on a knowledge bundle hit.
 - [ ] **Run Oncohawk offline.** Use both prepared bundles and the two
   input sheets. Apply the [agreed input checks](adr/0010-validate-the-whole-batch-before-submission.md#first-prototype),
   process and align the reads, then mark duplicates per library.

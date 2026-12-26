@@ -1,16 +1,13 @@
-"""Use the local SIFs qualified by scripts/images.py."""
+"""Use native SIFs pinned when the package was built."""
 
-import fcntl
-import hashlib
-import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import tempfile
 
 from oncohawk.bundles import read_json
+from oncohawk.downloads import checksum, fetch, install, mirror_url
 
 RECIPES = {
     "cutadapt": "d2b92f8a8db274a8f70089c97c7c954b8746c758dc880f58abf52814c676c69c",
@@ -19,13 +16,11 @@ RECIPES = {
 }
 
 
-def checksum(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
 def image_record(path, tool):
-    record = read_json(path)
+    try:
+        record = read_json(path)
+    except ValueError as error:
+        raise ValueError(f"{path}: cannot verify SIF checksum: {error}") from error
     if (not isinstance(record, dict) or record.get("tool") != tool
             or record.get("fingerprint") != RECIPES[tool]
             or not isinstance(record.get("sha256"), str)
@@ -49,50 +44,59 @@ def verify_recipe(path, tool):
         raise ValueError(f"{path}: embedded recipe mismatch")
 
 
-def verified_image(directory, tool):
-    record = image_record(directory / tool / "image.json", tool)
-    path = directory / tool / "image.sif"
-    verify_sif(path, record["sha256"])
-    return path
+def pin(tool):
+    return image_record(Path(__file__).parent / "data" / f"{tool}.json", tool)
 
 
-def stage_sif(directory, record, source):
-    digest = record["sha256"]
+def image_path(root, tool):
+    return root / pin(tool)["sha256"] / "image.sif"
+
+
+def retrieve_sif(path, record, local):
     tool = record["tool"]
-    path = directory / digest / "image.sif"
-    with (directory / f".{digest}.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        if path.is_symlink() or path.parent.is_symlink():
-            raise ValueError(f"Expected a local SIF: {path}")
-        if path.exists():
-            verify_sif(path, digest)
-            verify_recipe(path, tool)
-            return
-        if not source:
-            raise ValueError(f"Missing {tool} SIF at {path}. Set ONCOHAWK_IMAGES")
-        path.parent.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=directory) as work:
-            staged = Path(work) / "image.sif"
-            shutil.copyfile(source / "image.sif", staged)
-            verify_sif(staged, digest)
-            verify_recipe(staged, tool)
-            staged.rename(path)
+    if local is not None:
+        shutil.copyfile(local, path)
+    elif url := mirror_url(f"{tool}/image.sif"):
+        fetch(url, path)
+    elif ref := record.get("ref"):
+        if not re.fullmatch(r"oras://ghcr\.io/micknudsen/oncohawk@sha256:[a-f0-9]{64}", ref):
+            raise ValueError(f"Expected immutable {tool} registry digest")
+        try:
+            subprocess.run(["apptainer", "pull", "--disable-cache", path, ref], check=True)
+        except subprocess.CalledProcessError as error:
+            raise ValueError(f"Cannot retrieve {tool} SIF from {ref}") from error
+    else:
+        raise ValueError(f"Missing {tool} SIF. Set ONCOHAWK_IMAGES or ONCOHAWK_MIRROR")
 
 
-def stage_images(directory):
-    """Keep local SIFs by checksum and their trusted records by recipe."""
-    directory.mkdir(exist_ok=True)
+def local_sif(record):
     supply = os.environ.get("ONCOHAWK_IMAGES")
-    for tool, recipe in RECIPES.items():
-        catalog = directory / f"{recipe}.json"
-        source = Path(supply) / tool if supply else None
-        supplied = source and (source / "image.json").is_file()
-        if not supplied and not catalog.is_file():
-            raise ValueError(f"Missing {tool} image record. Set ONCOHAWK_IMAGES")
-        record = image_record(source / "image.json" if supplied else catalog, tool)
-        stage_sif(directory, record, source if supplied else None)
-        if not catalog.exists() or image_record(catalog, tool) != record:
-            with tempfile.TemporaryDirectory(dir=directory) as work:
-                staged = Path(work) / "image.json"
-                staged.write_text(json.dumps(record, indent=2) + "\n")
-                staged.replace(catalog)
+    if not supply:
+        return None
+    tool = record["tool"]
+    directory = Path(supply) / tool
+    metadata = directory / "image.json"
+    if metadata.exists() and image_record(metadata, tool)["sha256"] != record["sha256"]:
+        raise ValueError(f"{metadata}: expected the installed recipe and SIF digest")
+    supplied = directory / "image.sif"
+    if supplied.exists() or supplied.is_symlink():
+        verify_sif(supplied, record["sha256"])
+        return supplied
+    return None
+
+
+def stage_image(root, tool):
+    record = pin(tool)
+    local = local_sif(record)
+
+    def verify(path):
+        verify_sif(path, record["sha256"])
+        verify_recipe(path, tool)
+
+    install(root, record["sha256"], "image.sif",
+            lambda path: retrieve_sif(path, record, local), verify)
+
+
+def stage_images(root, tools=RECIPES):
+    for tool in tools:
+        stage_image(root, tool)
