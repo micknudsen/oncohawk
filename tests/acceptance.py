@@ -94,6 +94,11 @@ def rows(sheet):
         return list(csv.reader(stream, delimiter="\t"))
 
 
+def samtools_view(result, sif, *args):
+    command = ["apptainer", "exec", "--cleanenv", sif.resolve(), "samtools", "view", *args]
+    return subprocess.check_output(command, cwd=result, text=True).splitlines()
+
+
 class InstalledExample(unittest.TestCase):
     def rejected(self, directory, diagnostic, *command, **settings):
         failure = subprocess.run(
@@ -593,6 +598,7 @@ class InstalledExample(unittest.TestCase):
             "WrongLabel": (first, second.replace("@A_01_1", "@A_01_1 1:N:0:1")),
             "Unequal": (first, second + second),
             "Empty": ("", ""),
+            "Bad-gzip": (first, second),
             "Good": (first + first.replace("@A_01_1", "@next 1:N:0:1"),
                      second + second.replace("@A_01_1", "@next 2:N:0:1")),
         }
@@ -607,7 +613,10 @@ class InstalledExample(unittest.TestCase):
                 paths = []
                 for mate, read in enumerate(reads, 1):
                     path = (example / f"{sample} mate {mate}.gz").absolute()
-                    path.write_bytes(gzip.compress(read.encode()))
+                    compressed = bytearray(gzip.compress(read.encode()))
+                    if sample == "Bad-gzip" and mate == 1:
+                        compressed[10] |= 6  # Reserved DEFLATE block type.
+                    path.write_bytes(compressed)
                     paths.append(path)
                 print(sample, "A", "FC01", "1", *paths, "none", sep="\t", file=inputs)
         gwflow(workflow, "run")
@@ -620,31 +629,25 @@ class InstalledExample(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline)
             time.sleep(1)
         self.assertTrue(attempts <= {t["attempt_id"] for t in tasks if t["state"] == "reusable"})
-        good = workflow / "results/Good"
-        reads = subprocess.check_output(
-            ["apptainer", "exec", "--cleanenv", sif.resolve(), "samtools", "view", "alignment.bam"],
-            cwd=good, text=True)
-        self.assertCountEqual([line.split("\t")[0] for line in reads.splitlines()],
+        results = workflow / "results"
+        reads = samtools_view(results / "Good", sif, "alignment.bam")
+        self.assertCountEqual([line.split("\t")[0] for line in reads],
                               ["A_01_1", "A_01_1", "next", "next"])
         self.rejected(workflow, "failed", "wait", "--timeout", "30")
         logs = "\n".join(p.read_text() for p in (workflow / ".gwf/logs").rglob("*.stderr")
                          if p.is_file())
+        self.assertCountEqual([path.parent.name for path in results.rglob("alignment.bam")],
+                              ["S1", "Good"])
         for sample, reason in (("Mismatch", "identifiers"), ("Reversed", "mate label"),
                                ("WrongLabel", "mate label"), ("Unequal", "record counts"),
-                               ("Empty", "empty")):
-            self.assertFalse((workflow / "results" / sample / "alignment.bam").exists())
+                               ("Empty", "empty"), ("Bad-gzip", "invalid block type")):
             self.assertTrue(any(f"Batch incomplete [{sample}]" in line and reason in line
                                 for line in logs.splitlines()), logs)
 
     def check_alignment(self, result, sif, expected):
         self.assertTrue((result / "alignment.bam.bai").is_file())
 
-        def view(*args):
-            command = ["apptainer", "exec", "--cleanenv", sif.resolve(), "samtools", "view",
-                       *args]
-            return subprocess.check_output(command, cwd=result, text=True).splitlines()
-
-        lines = view("-h", "alignment.bam")
+        lines = samtools_view(result, sif, "-h", "alignment.bam")
         self.assertIn("SO:coordinate", lines[0].split("\t"))
         groups = [dict(field.split(":", 1) for field in line.split("\t")[1:])
                   for line in lines if line.startswith("@RG\t")]
@@ -665,7 +668,7 @@ class InstalledExample(unittest.TestCase):
             (name, ":".join(group), flags, "synthetic1", pos, "100M")
             for group, name in expected.items() for flags, pos in [(65, "471"), (145, "721")]
         ])
-        hits = view("alignment.bam", "synthetic1:501-540")
+        hits = samtools_view(result, sif, "alignment.bam", "synthetic1:501-540")
         self.assertCountEqual([line.split("\t")[0] for line in hits], expected.values())
 
 

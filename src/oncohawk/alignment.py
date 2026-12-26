@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import sys
 from urllib.parse import quote
+import zlib
 
 from gwflow import Task, task_template
 
@@ -127,5 +128,5 @@ if __name__ == "__main__":
         if plan["method"] != METHOD:
             raise ValueError("Alignment method changed after submission")
         align(plan["rows"], Path(plan["reference"]), plan["images"])
-    except (ValueError, EOFError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, EOFError, OSError, zlib.error, subprocess.CalledProcessError) as error:
         raise SystemExit(f"Batch incomplete [{plan['rows'][0]['sample']}]: {error}") from error
