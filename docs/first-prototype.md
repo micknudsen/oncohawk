@@ -11,9 +11,9 @@ overlapping reads still present in the sample BAM.
 ## Build and check the package
 
 The current prototype prepares an indexed reference bundle, resolves an
-exon against its annotation, and stages the analysis images. Sample
-analysis is still pending. The expectations below describe the full
-milestone.
+exon against its annotation, stages the analysis images, and validates
+the batch offline. Read processing is pending. The expectations below
+describe the full milestone.
 
 Use Linux x86-64, Bash, Git, GNU coreutils, and Conda. First
 [prepare the local SIFs](#check-the-prototype-tools). In the same shell,
@@ -237,6 +237,55 @@ including when gwflow reuses a completed attempt. If an analysis SIF is
 missing, rerun knowledge preparation with a [source for that image](#share-verified-downloads).
 Restoring an analysis image leaves both bundle identities intact.
 
+### Validate the batch offline
+
+Start the third workflow from `example/knowledge` after both preparations
+succeed. Keep the same `ONCOHAWK_DOWNLOADS` setting and Conda environment.
+
+```sh
+cd ../analysis
+gwflow config set backend local
+gwflow workers -n 2 --max-memory 2g
+```
+
+In the second terminal, also start from `example/knowledge`.
+
+```sh
+cd ../analysis
+gwflow status --json
+gwflow run --dry-run
+gwflow run
+ONCOHAWK_VERIFY_CHECKSUMS=1 gwflow run --dry-run
+```
+
+Each command checks the whole batch before submission. A valid example
+currently returns success with no tasks. To see the diagnostics, repeat
+a row in `../inputs.tsv` and rerun. Correct all reported problems before
+retrying. Stop the workers with Ctrl+C.
+
+- Use tab-separated files with headers. In `../samples.tsv`, list each
+  `sample` once. The `presets` field takes distinct comma-separated
+  analysis preset names supplied by the release. This prototype supplies
+  only `test`.
+- In `../inputs.tsv`, list every sample with one row per distinct
+  combination of `sample`, `library`, `flowcell`, and `lane`. Supply
+  readable `r1` and `r2` files using absolute paths or paths relative to
+  the input sheet. Each file can occur only once, including through
+  symbolic links or hard links. Validation uses device and inode numbers
+  without reading FASTQ contents.
+- Set `adapters` on every row. Choose `none`, the synthetic catalog alias
+  `test-v1` (`ACGTACGT+TGCATGCA`), or two nonempty sequences joined by
+  `+` in R1 then R2 order. The prototype accepts A, C, G, T, and N in
+  either case. Omit sample indexes from both sheets.
+
+Analysis checks both manifests against the installed plans, checks the
+bundle inventories, and requires readable files and local SIFs at the
+exact expected paths. It never starts preparation or retrieves missing
+files. Routine startup can miss truncated or changed contents. Set
+`ONCOHAWK_VERIFY_CHECKSUMS=1` to verify every bundle payload and local
+SIF against its SHA-256 digest. Leave it unset or use `0` for routine
+checks. Both preparations always verify checksums.
+
 ## Test inputs and independent expectations
 
 The [test preset](../src/oncohawk/data/test) includes `synthetic-v1.fa`,
@@ -272,6 +321,9 @@ and reported depth 2, one read per library.
 - [x] **Share downloads.** Check cold preparation, concurrent access,
   failed transfers, reuse from independent directories, and restoration
   of an analysis image on a knowledge bundle hit.
+- [x] **Validate offline.** Check both sheets, bundles, and staged images
+  together, report independent errors, and verify that a rejected batch
+  leaves no analysis attempts.
 - [ ] **Run Oncohawk offline.** Use both prepared bundles and the two
   input sheets. Apply the [agreed input checks](adr/0010-validate-the-whole-batch-before-submission.md#first-prototype),
   process and align the reads, then mark duplicates per library.

@@ -9,7 +9,7 @@ import sys
 
 from gwflow import Task, task_template
 
-from oncohawk.bundles import check_existing, identity, publish_bundle, read_json
+from oncohawk.bundles import bundle_errors, check_existing, identity, publish_bundle
 from oncohawk.downloads import checksum, preparation_store, resource
 from oncohawk.images import RECIPES, image_path, pin, stage_images, verify_sif
 
@@ -42,29 +42,15 @@ def verify_sources(directory):
             raise ValueError(f"Source checksum mismatch for {path}")
 
 
+def reference_errors(directory, plan, *, full):
+    return bundle_errors(directory, "reference", plan, set(SOURCES) | set(INDEXES),
+                         full=full, sources=SOURCES)
+
+
 def verify_reference(directory, plan):
-    if directory.is_symlink() or not directory.is_dir():
-        raise ValueError(f"Expected reference bundle directory: {directory}")
-    path = directory / "manifest.json"
-    if path.is_symlink() or not path.is_file():
-        raise ValueError(f"Missing regular manifest: {path}")
-    manifest = read_json(path)
-    if (not isinstance(manifest, dict) or manifest.get("identity") != identity(plan)
-            or manifest.get("plan") != plan or not isinstance(manifest.get("sha256"), dict)):
-        raise ValueError(f"Incompatible reference manifest: {path}")
-    digests = manifest["sha256"]
-    if set(digests) != set(SOURCES) | set(INDEXES):
-        raise ValueError(f"Wrong reference inventory: {path}")
-    # BWA can prefer unlisted alternate indexes to the verified files.
-    for entry in directory.iterdir():
-        if entry != path and entry.name not in digests:
-            raise ValueError(f"Unexpected reference bundle entry: {entry}")
-    for name, expected in digests.items():
-        file = directory / name
-        if file.is_symlink() or not file.is_file():
-            raise ValueError(f"Missing regular reference file: {file}")
-        if checksum(file) != expected or (name in SOURCES and SOURCES[name] != expected):
-            raise ValueError(f"Reference checksum mismatch for {file}")
+    errors = reference_errors(directory, plan, full=True)
+    if errors:
+        raise ValueError("\n".join(errors))
 
 
 def build(directory, sources, downloads, plan):

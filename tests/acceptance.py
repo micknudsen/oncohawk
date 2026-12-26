@@ -94,9 +94,9 @@ def rows(sheet):
 
 
 class InstalledExample(unittest.TestCase):
-    def rejected(self, directory, diagnostic, **settings):
+    def rejected(self, directory, diagnostic, *command, **settings):
         failure = subprocess.run(
-            ["gwflow", "-b", "local", "run"], cwd=directory, text=True,
+            ["gwflow", "-b", "local", *(command or ("run",))], cwd=directory, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, **settings},
         )
         print(failure.stdout, flush=True)
@@ -134,7 +134,8 @@ class InstalledExample(unittest.TestCase):
 
         self.check_downloads()
         retained = self.check_reference(example, mates)
-        self.check_knowledge(example, retained)
+        knowledge = self.check_knowledge(example, retained)
+        self.check_analysis(example, retained, knowledge)
 
     def check_downloads(self):
         subprocess.run(["oncohawk", "stage", "test", "cold"], check=True)
@@ -467,6 +468,113 @@ class InstalledExample(unittest.TestCase):
             definition.write_bytes(default)
         self.assertEqual(snapshot(reference), unchanged)
         self.assertEqual(snapshot(bundle), pristine)
+        return bundle
+
+    def check_analysis(self, example, reference, knowledge):
+        workflow = example / "analysis"
+        samples, inputs = example / "samples.tsv", example / "inputs.tsv"
+        valid_samples, valid_inputs = samples.read_text(), inputs.read_text()
+        record = Path(os.environ["ONCOHAWK_IMAGES"]) / "cutadapt/image.json"
+        image = example / "downloads" / json.loads(record.read_text())["sha256"] / "image.sif"
+        index = reference / "synthetic-v1.fa.sa"
+        manifest = knowledge / "manifest.json"
+        saved = manifest.read_bytes()
+        for name in ("synthetic-v1.fa", "synthetic-v1.gtf", "knowledge.json"):
+            (example / name).unlink()
+        with local_workers(workflow), mirror(Path("mirror")) as (requests, _, _):
+            backup = image.rename("saved-image")
+            for command in (("status", "--json"), ("run", "--dry-run")):
+                self.rejected(workflow, str(image.resolve()), *command)
+                self.assertFalse(image.exists())
+            missing = index.rename("saved-index")
+            broken = json.loads(saved)
+            broken["plan"]["reference"] = "0" * 64
+            manifest.write_text(json.dumps(broken))
+            samples.write_text(valid_samples + "S1\tunknown\nS2\ttest,test,\n")
+            first = (example / "reads/A_01_1_R1.fastq").resolve()
+            (example / "link").symlink_to(first)
+            (example / "hard").hardlink_to(first)
+            inputs.write_text(
+                valid_inputs
+                + "S3\t\tFC03\t1\tmissing\tmissing2\t\n"
+                "S1\tA\tFC01\t1\tlink\thard\tbad-kit\n"
+                f"S3\tB\tFC02\t1\t{first}\treads\tACGT+Z\n"
+            )
+            error = self.rejected(workflow, "duplicate sample")
+            for path in (index, manifest, image):
+                self.assertIn(str(path.resolve()), error)
+            self.assertFalse(requests)
+            self.assertFalse(any(p.is_file() for p in (workflow / "work").rglob("*")))
+            self.assertFalse(index.exists())
+            self.assertFalse(image.exists())
+            backup.rename(image)
+            missing.rename(index)
+            manifest.write_bytes(saved)
+            loop = (example / "loop").absolute()
+            loop.symlink_to(loop)
+            error_with_loop = self.rejected(workflow, "duplicate sample",
+                                            ONCOHAWK_DOWNLOADS=str(loop))
+            self.assertIn(str(loop), error_with_loop)
+            if os.geteuid() != 0:
+                # stat still identifies all links to a file we cannot open.
+                # An inaccessible bundle must not hide these sheet errors.
+                modes = {path: path.stat().st_mode for path in (first, reference.parent)}
+                try:
+                    for path in modes:
+                        path.chmod(0)
+                    denied = self.rejected(workflow, "duplicate sample")
+                    self.assertIn(str(reference.absolute()), denied)
+                    for column in ("2 [S1] r1", "7 [S1] r1", "7 [S1] r2", "8 [S3] r1"):
+                        prefix = f"inputs.tsv:{column}:"
+                        self.assertIn(f"{prefix} repeated FASTQ", denied)
+                        self.assertTrue(any(prefix in line and "Errno 13" in line
+                                            for line in denied.splitlines()))
+                finally:
+                    for path, mode in modes.items():
+                        path.chmod(mode)
+            for detail in ("samples.tsv:2 [S1] sample", "samples.tsv:3 [S1] sample",
+                           "samples.tsv:3 [S1] presets: unknown preset",
+                           "samples.tsv:4 [S2] presets: repeated preset",
+                           "samples.tsv:4 [S2] presets: blank preset",
+                           "samples.tsv:4 [S2] sample: missing from inputs.tsv",
+                           "inputs.tsv:6 [S3] sample: missing from samples.tsv",
+                           "inputs.tsv:6 [S3] library", "inputs.tsv:6 [S3] adapters",
+                           "inputs.tsv:6 [S3] r1:", "inputs.tsv:6 [S3] r2:",
+                           "inputs.tsv:2 [S1] r1: repeated FASTQ",
+                           "inputs.tsv:7 [S1] r1: repeated FASTQ",
+                           "inputs.tsv:7 [S1] r2: repeated FASTQ",
+                           "inputs.tsv:8 [S3] r1: repeated FASTQ",
+                           "inputs.tsv:8 [S3] r2:", "inputs.tsv:7 [S1] adapters",
+                           "inputs.tsv:8 [S3] adapters",
+                           "inputs.tsv:2 [S1] sample,library,flowcell,lane",
+                           "inputs.tsv:7 [S1] sample,library,flowcell,lane"):
+                self.assertIn(detail, error)
+            samples.write_text(valid_samples)
+            # Separate copies with the same bytes are distinct input files.
+            copy = (example / "copy.fastq").resolve()
+            shutil.copyfile(first, copy)
+            inputs.write_text(valid_inputs.replace("reads/A_01_2_R1.fastq", str(copy))
+                              .replace("none", "test-v1", 1).replace("none", "ACGT+TGCA", 1))
+            gwflow(workflow, "run", "--dry-run")
+            inputs.write_text(valid_inputs)
+            # Routine startup checks readability, without comparing sizes or
+            # hashing payloads. Request full verification after moving files.
+            damaged = (index, knowledge / "target.bed", image)
+            for path in damaged:
+                path.rename(path.name + ".saved")
+                path.write_bytes(b"damaged")
+            gwflow(workflow, "status", "--json")
+            error = self.rejected(workflow, "checksum", ONCOHAWK_VERIFY_CHECKSUMS="1")
+            for path in damaged:
+                self.assertIn(str(path.resolve()), error)
+                self.assertEqual(path.read_bytes(), b"damaged")
+                Path(path.name + ".saved").replace(path)
+            status = json.loads(gwflow(workflow, "status", "--json"))
+            self.assertFalse(any(task["attempt_id"] for task in status["tasks"]))
+            gwflow(workflow, "run", "--dry-run")
+            with patch.dict(os.environ, ONCOHAWK_VERIFY_CHECKSUMS="1"):
+                gwflow(workflow, "run")
+            self.assertFalse(requests)
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ requirements:
 test:
   imports:
     - oncohawk
+    - oncohawk.analysis
     - oncohawk.downloads
     - oncohawk.images
     - oncohawk.knowledge

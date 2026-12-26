@@ -6,7 +6,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out=$(realpath -m "${1:?provide a new directory outside the checkout}")
 mkdir "$out"
 cd "$out"
-unset PYTHONPATH ONCOHAWK_DOWNLOADS ONCOHAWK_MIRROR
+unset PYTHONPATH ONCOHAWK_DOWNLOADS ONCOHAWK_MIRROR ONCOHAWK_VERIFY_CHECKSUMS
 git -C "$root" rev-parse HEAD > revision.txt
 mkdir source
 git -C "$root" archive HEAD pyproject.toml LICENSE conda-recipe src | tar -xf - -C source
@@ -46,7 +46,7 @@ for mode in minimum latest; do
     mkdir "run-$mode"
     (
         cd "run-$mode"
-        conda run -p "$prefix" python -I -c 'import oncohawk, oncohawk.downloads, oncohawk.images, oncohawk.knowledge, oncohawk.reference'
+        conda run -p "$prefix" python -I -c 'import oncohawk, oncohawk.analysis, oncohawk.downloads, oncohawk.images, oncohawk.knowledge, oncohawk.reference'
         conda run --no-capture-output -p "$prefix" python -I "$root/tests/acceptance.py"
     ) 2>&1 | tee "$mode.log"
 done

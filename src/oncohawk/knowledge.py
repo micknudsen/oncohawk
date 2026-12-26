@@ -8,7 +8,7 @@ import sys
 
 from gwflow import Task, task_template
 
-from oncohawk.bundles import check_existing, identity, publish_bundle, read_json
+from oncohawk.bundles import bundle_errors, check_existing, identity, publish_bundle, read_json
 from oncohawk.downloads import checksum, preparation_store, resource
 from oncohawk.images import stage_images
 from oncohawk.reference import ANNOTATION, reference_plan, verify_reference
@@ -80,18 +80,15 @@ def publish(directory, definition, bundle, path):
     publish_bundle(bundle, build, lambda staged: verify_knowledge(staged, plan, bed))
 
 
+def knowledge_errors(directory, plan, *, full):
+    return bundle_errors(directory, "knowledge", plan, {"target.bed"}, full=full)
+
+
 def verify_knowledge(directory, plan, bed):
+    errors = knowledge_errors(directory, plan, full=True)
+    if errors:
+        raise ValueError("\n".join(errors))
     target = directory / "target.bed"
-    manifest = directory / "manifest.json"
-    if (directory.is_symlink() or not directory.is_dir()
-            or set(directory.iterdir()) != {manifest, target}
-            or any(p.is_symlink() or not p.is_file() for p in (manifest, target))):
-        raise ValueError(f"Wrong knowledge inventory: {directory}")
-    expected = {"identity": identity(plan), "plan": plan, "sha256": {target.name: checksum(target)}}
-    actual = read_json(manifest)
-    # Numeric equality alone can hide a different serialized plan (2.0 vs. 2).
-    if actual != expected or identity(actual["plan"]) != expected["identity"]:
-        raise ValueError(f"Incompatible knowledge manifest or checksum: {manifest}")
     if target.read_bytes() != bed.encode():
         raise ValueError(f"Wrong resolved BED interval: {target}")
 
