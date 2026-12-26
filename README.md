@@ -5,7 +5,8 @@ hematological cancers. The [first milestone](https://github.com/micknudsen/oncoh
 covers a synthetic sample from paired reads to exon depth.
 
 Follow the [installed example](docs/first-prototype.md) to build the Conda
-package, stage the synthetic data, and prepare a reusable indexed reference bundle.
+package, stage the synthetic data, prepare both bundles, and validate a
+batch offline.
 
 See [Contributing](CONTRIBUTING.md) for the development workflow, required
 checks, and release safeguards.

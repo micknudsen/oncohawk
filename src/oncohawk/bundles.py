@@ -4,7 +4,11 @@ import fcntl
 import hashlib
 import json
 from pathlib import Path
+import re
+import stat
 import tempfile
+
+from oncohawk.downloads import checksum
 
 
 def read_json(path, duplicate_error="Duplicate JSON key"):
@@ -19,6 +23,58 @@ def read_json(path, duplicate_error="Duplicate JSON key"):
 
 def identity(plan):
     return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+
+
+def readable_file(path):
+    info = path.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"Expected a regular file: {path}")
+    with path.open("rb"):
+        pass  # Confirm readability without reading the stream.
+    return info
+
+
+def bundle_errors(directory, kind, plan, names, *, full, sources=None):
+    """Check all expected paths, even when the manifest itself is damaged."""
+    if directory.is_symlink() or not directory.is_dir():
+        return [f"Expected {kind} bundle directory: {directory}"]
+    errors = []
+    manifest = directory / "manifest.json"
+    digests = {}
+    try:
+        # BWA can prefer unlisted alternate indexes to the verified files.
+        for entry in directory.iterdir():
+            if entry != manifest and entry.name not in names:
+                errors.append(f"Unexpected {kind} bundle entry: {entry}")
+        if manifest.is_symlink() or not manifest.is_file():
+            raise ValueError("Missing regular manifest")
+        record = read_json(manifest)
+        if (not isinstance(record, dict) or set(record) != {"identity", "plan", "sha256"}
+                or record["identity"] != identity(plan)
+                or identity(record["plan"]) != identity(plan)
+                or not isinstance(record["sha256"], dict)):
+            raise ValueError(f"Incompatible {kind} manifest")
+        digests = record["sha256"]
+        if set(digests) != names:
+            errors.append(f"Wrong {kind} inventory: {manifest}")
+    except (OSError, ValueError) as error:
+        errors.append(f"{manifest}: {error}")
+
+    for name in sorted(names):
+        path = directory / name
+        try:
+            if path.is_symlink():
+                raise ValueError("Unexpected symlink")
+            readable_file(path)
+            if name in digests:
+                digest = digests[name]
+                if (not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                        or (sources and name in sources and digest != sources[name])
+                        or (full and checksum(path) != digest)):
+                    errors.append(f"{kind} checksum mismatch for {path}")
+        except (OSError, ValueError) as error:
+            errors.append(f"{path}: {error}")
+    return errors
 
 
 def check_existing(gwf, bundle, verify):
