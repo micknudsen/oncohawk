@@ -10,12 +10,14 @@ overlapping reads still present in the sample BAM.
 
 ## Build and check the package
 
-The current prototype stops after verifying the reference sources. Indexing,
-knowledge preparation, and sample analysis are still pending. The expectations
-below describe the full milestone.
+The current prototype prepares an indexed reference bundle. Knowledge
+preparation and sample analysis are still pending. The expectations below
+describe the full milestone.
 
-Use Linux x86-64, Bash, Git, GNU coreutils, and Conda. From the repository
-root, build **committed HEAD** and run the same installed example as CI.
+Use Linux x86-64, Bash, Git, GNU coreutils, and Conda. First
+[prepare the local SIFs](#check-the-prototype-tools). In the same shell,
+from the repository root, build **committed HEAD** and run the same installed
+example as CI.
 
 ```sh
 conda create -y -n oncohawk-build --override-channels -c conda-forge python=3.12 conda-build
@@ -61,8 +63,10 @@ Both installed-package tests inherit `ONCOHAWK_IMAGES` in CI. Each tool
 directory contains `image.sif` and `image.json`. The latter records the
 tool, recipe fingerprint, SIF SHA-256, source, PR cache key when applicable,
 and immutable registry reference when published. CI retains the JSON files
-with the package evidence. The current source verification step does not
-yet consume these images.
+with the package evidence. Reference preparation checks the local BWA and
+SAMtools files against these trusted records and the recipe fingerprints
+in the package. Update the [installed pins](../src/oncohawk/images.py)
+alongside recipe changes. The installed check fails on a mismatch.
 
 ### How CI chooses each SIF
 
@@ -98,28 +102,48 @@ gwflow config set backend local
 gwflow workers -n 2 --max-memory 2g
 ```
 
-Keep the workers running. In a second terminal, activate the same environment
-and enter the same `example/reference` directory. Run the following commands.
+Keep the workers running. In a second terminal, activate the same environment,
+export the same absolute `ONCOHAWK_IMAGES` path, and enter the same
+`example/reference` directory. Run the following commands.
 
 ```sh
 gwflow run
 gwflow wait --interval 1
 gwflow status --json
-ls results/verified-sources
+cat results/reference/report.json
+cat ../bundles/reference/*/manifest.json
 gwflow clean --delete
 gwflow run
 gwflow wait --interval 1
 gwflow status --json
 ```
 
-The retained FASTA and GTF in `results/verified-sources/` survive cleanup.
-These files are unindexed source copies. No completed reference bundle is
-available yet. Compare the attempt IDs in the two reports to verify reuse.
-Stop the workers with Ctrl+C. Preparation checks both source files against
-installed SHA-256 values before reuse and verifies new copies before retaining
-them. The automated test also changes each source without changing its size
-or modification time, checks for a checksum error, then restores the inputs
-with new modification times and verifies a fresh attempt.
+Compare the two status reports for the same attempt ID. Stop the workers
+with Ctrl+C. To repeat preparation with an independent gwflow history,
+create `../second-reference`, copy just `workflow.py` there, and repeat
+the worker and run steps in that directory. The new `report.json` should
+say `reused` and give the original identity.
+
+### Inspect the reference bundle
+
+Find the FASTA, GTF, SAMtools FASTA index, five BWA indexes, and manifest
+in `example/bundles/reference/<identity>/`. The directory is independent
+of the input copies, SIFs, and gwflow history. Preparation checks the
+installed source digests, verifies exon bounds, fetches the indexed contig,
+and aligns a probe before publishing a new directory by atomic rename.
+Each preparation checks the manifest, identity, and SHA-256 of every
+required file before reuse. A missing or damaged file stops preparation.
+Preserve the affected directory for investigation.
+
+The identity is the SHA-256 of the manifest's `plan` serialized in Python
+with `json.dumps(plan, sort_keys=True).encode()`. This covers the versioned
+source files and checksums, BWA and SAMtools recipes, preparation version,
+and BWA indexing algorithm. Preset labels and package release metadata
+do not enter the plan. Bump the preparation version when a software
+change affects the prepared data. The test preset uses `bwa index -a is`.
+The installed example also exercises a changed preparation with
+`prepare_reference(..., bwa_algorithm="rb2")`. This creates a separate
+identity and preserves the original indexes.
 
 ## Test inputs and independent expectations
 
@@ -147,7 +171,7 @@ and reported depth 2, one read per library.
 
 ## Workflow acceptance checks
 
-- [ ] **Prepare reference bundle.** Build the reference and alignment
+- [x] **Prepare reference bundle.** Build the reference and alignment
   indexes. Repeat preparation and verify reuse of the unchanged bundle.
 - [ ] **Prepare knowledge bundle.** Resolve the human-readable exon
   definition against the prepared reference. Compare the BED interval
