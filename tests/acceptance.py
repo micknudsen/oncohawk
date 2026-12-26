@@ -10,6 +10,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from threading import Event, Thread
@@ -757,6 +758,52 @@ class InstalledExample(unittest.TestCase):
             ["WARNING", "Trim", "A", "FC01", "4", "2", "0"],
         ])
 
+    def run_mixed_batch(self, workflow):
+        run = subprocess.run(["gwflow", "-b", "local", "run"], cwd=workflow, text=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        print(run.stdout, flush=True)
+        if run.returncode:
+            # A deliberately malformed input can fail before its consumer
+            # is admitted. No other submission error is expected here.
+            self.assertEqual(run.returncode, 1)
+            self.assertIn("Submission interrupted", run.stdout)
+            self.assertRegex(run.stdout, r"(?m)^ +0 submission acceptances unconfirmed$")
+            self.assertIn("not attempted; pre-admission failed", run.stdout)
+            self.assertRegex(run.stdout, r"Error: Producer \S+ Completion submission \S+ "
+                             r"cannot satisfy its consumer: failed\. Run again\.")
+
+        # wait can report a failed sample before the other samples finish.
+        deadline = time.monotonic() + 120
+        settled = {"failed", "reusable", "blocked"}
+        if run.returncode:
+            settled.add("pending")
+        withheld = set()
+        while True:
+            tasks = json.loads(gwflow(workflow, "status", "--json"))["tasks"]
+            self.assertLess(time.monotonic(), deadline)
+            if any(t["state"] not in settled for t in tasks):
+                time.sleep(1)
+                continue
+            pending = {t["name"] for t in tasks if t["state"] == "pending"}
+
+            # Selecting a pending Task also selects its upstream Tasks.
+            # Only continue work that cannot retry a failed sample.
+            reusable = {t["name"] for t in tasks if t["state"] == "reusable"}
+            failed = {t["name"] for t in tasks if t["state"] == "failed"}
+            ready = []
+            for name in pending - withheld:
+                preview = gwflow(workflow, "run", name, "--dry-run", "--details")
+                scope = set(re.findall(r"^Details for Task (\S+):$", preview, re.MULTILINE))
+                self.assertIn(name, scope)
+                if scope & failed:
+                    withheld.add(name)
+                elif scope - {name} <= reusable:
+                    ready.append(name)
+            if not ready:
+                self.assertEqual(pending, withheld)
+                return tasks
+            gwflow(workflow, "run", *ready)
+
     def check_mixed_batch(self, example, attempts, sif):
         workflow = example / "analysis"
         # A new sample uses gzip, unlabeled reads, and Illumina mate labels.
@@ -792,15 +839,7 @@ class InstalledExample(unittest.TestCase):
                     paths.append(path)
                 choice = "test-v1" if sample.startswith("Trim") else "none"
                 print(sample, "A", "FC01", "1", *paths, choice, sep="\t", file=inputs)
-        gwflow(workflow, "run")
-        # wait can report a failed sample before the other samples finish.
-        deadline = time.monotonic() + 120
-        while True:
-            tasks = json.loads(gwflow(workflow, "status", "--json"))["tasks"]
-            if all(task["state"] in ("failed", "reusable", "blocked") for task in tasks):
-                break
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(1)
+        tasks = self.run_mixed_batch(workflow)
         self.assertTrue(attempts <= {t["attempt_id"] for t in tasks if t["state"] == "reusable"})
         results = workflow / "results"
         reads = samtools_view(results / "Good", sif, "alignment.bam")
