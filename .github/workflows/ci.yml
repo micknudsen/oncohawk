@@ -38,8 +38,42 @@ jobs:
       - name: Test repository policy checks
         run: python3 -m unittest discover -s tests -v
 
+  installed-example:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: conda-incubator/setup-miniconda@be893c923ea9cf1cf7cd510fbdde27c7e18cbdcb # v4
+        with:
+          miniforge-version: latest
+          channels: conda-forge
+          conda-remove-defaults: 'true'
+          activate-environment: validation-tools
+          python-version: '3.12'
+
+      - name: Build once and test minimum and latest stable compatible gwflow
+        shell: bash -el {0}
+        run: |
+          conda install -y --override-channels -c conda-forge conda-build
+          bash scripts/check-package.sh "$RUNNER_TEMP/qualification"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: installed-example-${{ github.sha }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/qualification/revision.txt
+            ${{ runner.temp }}/qualification/artifact.sha256
+            ${{ runner.temp }}/qualification/channel/noarch/oncohawk-*.conda
+            ${{ runner.temp }}/qualification/*.lock
+            ${{ runner.temp }}/qualification/*.log
+
   gwflow-ci:
-    needs: repository
+    needs: [repository, installed-example]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

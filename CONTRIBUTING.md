@@ -42,9 +42,8 @@ credentials out of pull request jobs.
 
 ## Package changes
 
-The first package implementation must extend CI to exercise the installed
-software. The current repository checks cover development infrastructure
-only.
+The required installed example job runs [the same check as contributors](docs/first-prototype.md#build-and-check-the-package).
+Extend that scenario as each workflow becomes available.
 
 - Keep file inputs, analysis parameters, and resource limits separate.
   Update the runnable example, Conda import checks, and integration
