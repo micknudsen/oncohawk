@@ -21,6 +21,9 @@ from gwf.backends.local import get_socket_path
 import oncohawk
 
 
+EXON_2 = range(501, 541)  # Independent one-based positions in the test preset.
+
+
 @contextmanager
 def mirror(root):
     requests = []
@@ -31,8 +34,12 @@ def mirror(root):
         def __init__(self, *args):
             super().__init__(*args, directory=root)
 
-        def copyfile(self, source, output):
+        def log_request(self, *args):
+            # Include unsuccessful requests, even when no file is served.
             requests.append(self.path)
+            super().log_request(*args)
+
+        def copyfile(self, source, output):
             if self.path == "/synthetic-v1.fa" and not resume.is_set():
                 output.write(source.read(100))
                 started.set()
@@ -91,6 +98,10 @@ def snapshot(directory):
             for p in directory.iterdir()}
 
 
+def bundle_snapshots(example):
+    return {p: snapshot(p) for p in (example / "bundles").glob("*/*")}
+
+
 def rows(sheet):
     with sheet.open() as stream:
         return list(csv.reader(stream, delimiter="\t"))
@@ -99,6 +110,11 @@ def rows(sheet):
 def samtools_view(result, sif, *args):
     command = ["apptainer", "exec", "--cleanenv", sif.resolve(), "samtools", "view", *args]
     return subprocess.check_output(command, cwd=result, text=True).splitlines()
+
+
+def exon_reads(result, sif):
+    region = f"synthetic1:{EXON_2[0]}-{EXON_2[-1]}"
+    return [line.split("\t") for line in samtools_view(result, sif, "alignment.bam", region)]
 
 
 def read_identity(row):
@@ -209,10 +225,10 @@ class InstalledExample(unittest.TestCase):
                 record = json.loads((supply / "cutadapt/image.json").read_text())
                 sif = downloads / record["sha256"] / "image.sif"
                 sif.unlink()
-                before = {p: snapshot(p) for p in (cold / "bundles").glob("*/*")}
+                before = bundle_snapshots(cold)
                 self.assertEqual(prepare(knowledge), original)
                 self.assertTrue(sif.is_file())
-                self.assertEqual({p: snapshot(p) for p in (cold / "bundles").glob("*/*")}, before)
+                self.assertEqual(bundle_snapshots(cold), before)
             self.assertEqual((downloads / hashlib.sha256(definition.read_bytes()).hexdigest()
                               / "resource").read_bytes(), definition.read_bytes())
             cached.write_bytes(b"damaged")
@@ -253,10 +269,12 @@ class InstalledExample(unittest.TestCase):
                 self.assertEqual((retained / name).read_bytes(), (example / name).read_bytes())
 
             work = reference / "work"
+            pristine = snapshot(retained)
             self.assertTrue(any(p.is_file() for p in work.rglob("*")))
             gwflow(reference, "clean", "--delete")
             self.assertFalse(any(p.is_file() for p in work.rglob("*")))
             self.assertEqual(prepare(reference), original)
+            self.assertEqual(snapshot(retained), pristine)
             damaged_images = Path("damaged-images").resolve()
             (damaged_images / "bwa").mkdir(parents=True)
             shutil.copyfile(images / "bwa/image.json", damaged_images / "bwa/image.json")
@@ -496,7 +514,7 @@ class InstalledExample(unittest.TestCase):
         saved = manifest.read_bytes()
         for name in ("synthetic-v1.fa", "synthetic-v1.gtf", "knowledge.json"):
             (example / name).unlink()
-        with local_workers(workflow), mirror(Path("mirror")) as (requests, _, _):
+        with mirror(Path("mirror")) as (requests, _, _), local_workers(workflow):
             backup = image.rename("saved-image")
             for command in (("status", "--json"), ("run", "--dry-run")):
                 self.rejected(workflow, str(image.resolve()), *command)
@@ -586,20 +604,57 @@ class InstalledExample(unittest.TestCase):
                 Path(path.name + ".saved").replace(path)
             status = json.loads(gwflow(workflow, "status", "--json"))
             self.assertFalse(any(task["attempt_id"] for task in status["tasks"]))
+            bundles = bundle_snapshots(example)
             gwflow(workflow, "run", "--dry-run")
             with patch.dict(os.environ, ONCOHAWK_VERIFY_CHECKSUMS="1"):
                 attempts = prepare(workflow)
-            self.check_alignment(workflow / "results/S1", sif, expected)
-            self.assertEqual(prepare(workflow), attempts)
-            self.check_changed_target(example, attempts)
+            original = self.check_cleanup(workflow, sif, expected, attempts)
+            self.assertEqual(bundle_snapshots(example), bundles)
+            self.assertFalse(list((example / "downloads").glob("*/resource")))
+            self.check_changed_target(example, original)
             self.check_depth_failure(workflow, knowledge)
+            self.assertIn(original, prepare(workflow))
+            self.check_depth(workflow / "results", "S1", 2, EXON_2, 2)
+            self.check_changed_reads(example, sif, expected, original)
             attempts = prepare(workflow)
-            self.check_depth(workflow / "results", "S1", 2, range(501, 541), 2)
+            self.check_depth(workflow / "results", "S1", 2, EXON_2, 2)
             self.check_trimming(example, sif)
             self.check_mixed_batch(example, attempts, sif)
             self.assertFalse(requests)
 
-    def check_changed_target(self, example, attempts):
+    def alignment_attempt(self, workflow, reusable):
+        # JSON status identifies reusable attempts. The detailed preview
+        # connects each attempt to its public results and disposable work.
+        preview = gwflow(workflow, "run", "--dry-run", "--details")
+        for section in preview.split("Details for Task ")[1:]:
+            lines = (line.strip() for line in section.splitlines())
+            fields = dict(line.split(": ", 1) for line in lines
+                          if line.startswith(("Results: ", "Workspace: ", "Attempt: ")))
+            if fields.get("Results") == str((workflow / "results/S1").resolve()):
+                self.assertIn(fields["Attempt"], reusable)
+                return fields["Attempt"], Path(fields["Workspace"])
+        self.fail("No gwflow attempt owns results/S1")
+
+    def check_cleanup(self, workflow, sif, expected, attempts):
+        result = workflow / "results/S1"
+        self.check_alignment(result, sif, expected)
+        retained = snapshot(result)
+        original, workspace = self.alignment_attempt(workflow, attempts)
+        self.assertTrue(workspace.is_dir())
+        gwflow(workflow, "clean", "--delete")
+        self.assertFalse(workspace.exists())
+        self.assertEqual(snapshot(result), retained)
+        self.check_alignment(result, sif, expected)
+        print("Cleanup preserved four indexed R1 reads, two marked, and depth 2 across exon 2", flush=True)
+        unchanged = prepare(workflow)
+        self.assertEqual(unchanged, attempts)
+        reused, _ = self.alignment_attempt(workflow, unchanged)
+        self.assertEqual(reused, original)
+        self.assertEqual(snapshot(result), retained)
+        print(f"Reused S1 alignment {original} after cleanup", flush=True)
+        return original
+
+    def check_changed_target(self, example, original):
         workflow = example / "analysis"
         results = workflow / "results"
         alignment = snapshot(results / "S1")
@@ -611,7 +666,8 @@ class InstalledExample(unittest.TestCase):
                         package / "data/test/knowledge.json")
         with patch.dict(os.environ, PYTHONPATH=str(release), ONCOHAWK_VERIFY_CHECKSUMS="1"):
             changed = prepare(workflow)
-        self.assertTrue(attempts & changed)
+            reused, _ = self.alignment_attempt(workflow, changed)
+        self.assertEqual(reused, original)
         self.assertEqual(snapshot(results / "S1"), alignment)
         self.check_depth(results, "S1", 3, range(1551, 1631), 0)
 
@@ -633,6 +689,24 @@ class InstalledExample(unittest.TestCase):
                                 for path in logs if path.is_file()))
         finally:
             original.replace(bed)
+
+    def check_changed_reads(self, example, sif, expected, original):
+        workflow = example / "analysis"
+        sheet = example / "inputs.tsv"
+        saved = sheet.read_text()
+        try:
+            # Keep all three A pairs, but withdraw the independent library.
+            sheet.write_text("".join(line for line in saved.splitlines(keepends=True)
+                                     if not line.startswith("S1\tB\t")))
+            changed, _ = self.alignment_attempt(workflow, prepare(workflow))
+            self.assertNotEqual(changed, original)
+            results = workflow / "results"
+            self.assertCountEqual([row[0] for row in exon_reads(results / "S1", sif)],
+                                  [name for group, name in expected.items() if group[1] == "A"])
+            self.check_depth(results, "S1", 2, EXON_2, 1)
+            print(f"New S1 alignment {changed} without library B", flush=True)
+        finally:
+            sheet.write_text(saved)
 
     def check_trimming(self, example, sif):
         workflow = example / "analysis"
@@ -732,7 +806,7 @@ class InstalledExample(unittest.TestCase):
         reads = samtools_view(results / "Good", sif, "alignment.bam")
         self.assertCountEqual([line.split("\t")[0] for line in reads],
                               ["A_01_1", "A_01_1", "next", "next"])
-        self.check_depth(results, "Good", 2, range(501, 541), 1)
+        self.check_depth(results, "Good", 2, EXON_2, 1)
         self.rejected(workflow, "failed", "wait", "--timeout", "30")
         logs = "\n".join(p.read_text() for p in (workflow / ".gwf/logs").rglob("*.stderr")
                          if p.is_file())
@@ -773,17 +847,16 @@ class InstalledExample(unittest.TestCase):
         marked = Counter(row[0] for row in alignments if int(row[1]) & 0x400)
         self.assertNotIn("B_02_1", marked)
         self.assertCountEqual(marked.values(), [2, 2])
-        hits = samtools_view(result, sif, "alignment.bam", "synthetic1:501-540")
-        self.assertCountEqual([line.split("\t") for line in hits], alignments[:4])
+        self.assertCountEqual(exon_reads(result, sif), alignments[:4])
 
         # All CIGARs above are 100M, so each read covers 100 consecutive bases.
         libraries = {name: group[1] for group, name in expected.items()}
-        for position in range(501, 541):
+        for position in EXON_2:
             spanning = [row for row in alignments if int(row[3]) <= position < int(row[3]) + 100]
             self.assertEqual(len(spanning), 4, position)
             counted = [libraries[row[0]] for row in spanning if not int(row[1]) & 0x400]
             self.assertCountEqual(counted, ["A", "B"], position)
-        self.check_depth(result.parent, "S1", 2, range(501, 541), 2)
+        self.check_depth(result.parent, "S1", 2, EXON_2, 2)
 
     def check_depth(self, results, sample, exon, positions, depth):
         header, *observed = rows(results / "exon-depth" / sample / "test/depth.tsv")

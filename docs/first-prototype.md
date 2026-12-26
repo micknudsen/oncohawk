@@ -240,9 +240,13 @@ Restoring an analysis image leaves both bundle identities intact.
 
 Start the third workflow from `example/knowledge` after both preparations
 succeed. Keep the same `ONCOHAWK_DOWNLOADS` setting and Conda environment.
+You can disconnect from the network. The installed check removes the
+staged FASTA, GTF, and definition, monitors a local download mirror for
+requests, and checks that analysis leaves the prepared bundles untouched.
 
 ```sh
 cd ../analysis
+unset ONCOHAWK_IMAGES
 gwflow config set backend local
 gwflow workers -n 2 --max-memory 2g
 ```
@@ -251,6 +255,7 @@ In the second terminal, also start from `example/knowledge`.
 
 ```sh
 cd ../analysis
+unset ONCOHAWK_IMAGES
 gwflow status --json
 gwflow run --dry-run
 ONCOHAWK_VERIFY_CHECKSUMS=1 gwflow run
@@ -260,7 +265,7 @@ gwflow status --json
 
 The workflow checks the whole batch before submission. To see the diagnostics, repeat
 a row in `../inputs.tsv` and rerun. Correct all reported problems before
-retrying. Stop the workers with Ctrl+C.
+retrying. Keep the workers running through the cleanup and reuse checks.
 
 - Use tab-separated files with headers. In `../samples.tsv`, list each
   `sample` once. The `presets` field takes distinct comma-separated
@@ -370,6 +375,54 @@ If SAMtools fails or omits a position, the depth task fails, and the
 analysis remains incomplete. Check the sample diagnostic in the job's
 stderr. A missing result cannot establish zero depth.
 
+### Clean work and verify reuse
+
+Stay in `example/analysis` with the original sheets, FASTQs, bundles,
+and SIFs available. Use the same `sif` variable as in
+[Inspect the alignment](#inspect-the-alignment). In the preview, find
+the section whose `Results` path ends in `results/S1`. Record its
+`Attempt` and `Workspace` before cleanup.
+
+```sh
+gwflow run --dry-run --details
+gwflow clean --delete
+(
+    cd results/S1
+    ls alignment.bam alignment.bam.bai
+    apptainer exec --cleanenv "$sif" samtools view alignment.bam synthetic1:501-540
+)
+gwflow run
+gwflow wait --interval 1
+gwflow status --json
+gwflow run --dry-run --details
+```
+
+Cleanup removes the recorded workspace. The indexed query must still
+return all four R1 reads, including two marked duplicates. The same
+alignment attempt must be `reusable` in JSON status and still own
+`results/S1` in the preview.
+
+To see when a new attempt is required, temporarily omit library B from
+the synthetic input sheet. This replaces the previous sample results.
+
+```sh
+cp ../inputs.tsv ../inputs.original.tsv
+awk -F '\t' '$2 != "B"' ../inputs.original.tsv > ../inputs.tsv
+gwflow run
+gwflow wait --interval 1
+gwflow run --dry-run --details
+cat results/exon-depth/S1/test/depth.tsv
+mv ../inputs.original.tsv ../inputs.tsv
+gwflow run
+gwflow wait --interval 1
+cat results/exon-depth/S1/test/depth.tsv
+```
+
+Expect a different alignment attempt and depth 1 at all 40 positions
+without B. Restoring the sheet and rerunning returns every position to
+depth 2. Stop the workers with Ctrl+C. For the automated check, compare
+the attempt IDs in `minimum.log` and `latest.log` within each run.
+
 ## Test inputs and independent expectations
 
 The [test preset](../src/oncohawk/data/test) includes `synthetic-v1.fa`,
@@ -428,10 +481,11 @@ and reported depth 2, one read per library.
   be marked. Any one may remain unmarked. The pair from B must be unmarked.
 - [x] **Exon depth.** Exclude [duplicate-marked reads](adr/0012-mark-duplicates-per-library.md#exon-depth-in-the-first-prototype).
   Check every target base for one contribution from A and one from B.
-- [ ] **Cleanup and reuse.** After routine cleanup, query the exon through
+- [x] **Cleanup and reuse.** After routine cleanup, query the exon through
   the [retained index](adr/0013-retain-the-alignment-and-index.md#first-prototype)
   with duplicate reads included. Expect exactly the four overlapping reads,
-  two marked. Verify that an unchanged run reuses the alignment attempt.
+  two marked. Verify that an unchanged run reuses the alignment attempt
+  and that removing library B requires a new one.
 
 Variant calling, a sample-level QC gatekeeper, and the storage format for
 real whole-genome samples remain outside this milestone.
