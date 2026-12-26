@@ -49,8 +49,13 @@ def check_inputs(path, errors):
         if all(group):
             groups[group].append(where)
         choice = row["adapters"]
-        if (choice and choice != "none" and choice not in ADAPTERS
-                and not re.fullmatch(r"[ACGTNacgtn]+\+[ACGTNacgtn]+", choice)):
+        if choice == "none":
+            row["adapters"] = None
+        elif choice in ADAPTERS:
+            row["adapters"] = ADAPTERS[choice]
+        elif re.fullmatch(r"[ACGTNacgtn]+\+[ACGTNacgtn]+", choice):
+            row["adapters"] = choice.upper().split("+")
+        elif choice:
             errors.append(f"{where} adapters: invalid choice {choice!r}")
 
         for column in ("r1", "r2"):

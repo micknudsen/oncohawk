@@ -584,8 +584,59 @@ class InstalledExample(unittest.TestCase):
                 attempts = prepare(workflow)
             self.check_alignment(workflow / "results/S1", sif, expected)
             self.assertEqual(prepare(workflow), attempts)
+            self.check_trimming(example, sif)
             self.check_mixed_batch(example, attempts, sif)
             self.assertFalse(requests)
+
+    def check_trimming(self, example, sif):
+        workflow = example / "analysis"
+        result = workflow / "results/Trim"
+        adapters = ("ACGTACGT", "TGCATGCA")
+        mates = [(example / f"reads/A_01_1_R{i}.fastq").read_text().splitlines()[1]
+                 for i in (1, 2)]
+        extended = [seq + tail for seq, tail in zip(mates, adapters)]
+        empty_r1 = (adapters[0], extended[1])
+        empty_r2 = (extended[0], adapters[1])
+        lanes = [
+            ("none", [extended]),
+            ("test-v1", [extended, empty_r1]),
+            ("ACGTACGT+TGCATGCA", [extended, empty_r2]),
+            ("test-v1", [empty_r1, empty_r2]),
+        ]
+        with (example / "samples.tsv").open("a") as samples:
+            print("Trim", "test", sep="\t", file=samples)
+        with (example / "inputs.tsv").open("a") as inputs:
+            for lane, (choice, pairs) in enumerate(lanes, 1):
+                paths = []
+                for mate, sequences in enumerate(zip(*pairs), 1):
+                    path = example / f"lane{lane}_R{mate}.fastq"
+                    with path.open("w") as stream:
+                        for i, sequence in enumerate(sequences):
+                            print(f"@pair{lane}_{i}/{mate}", sequence, "+", "I" * len(sequence),
+                                  sep="\n", file=stream)
+                    paths.append(path.name)
+                print("Trim", "A", "FC01", lane, *paths, choice, sep="\t", file=inputs)
+        prepare(workflow)
+        groups = [("Trim", "A", "FC01", str(lane)) for lane in range(1, 5)]
+        observed = []
+        for row in self.check_read_groups(result, sif, groups):
+            group, = (tag[5:] for tag in row[11:] if tag.startswith("RG:Z:"))
+            observed.append((row[0], group, int(row[1]) & 0xD1, row[9]))
+        expected = []
+        for lane, (r1, r2) in enumerate((extended, mates, mates), 1):
+            name, group = f"pair{lane}_0", f"Trim:A:FC01:{lane}"
+            expected.append((name, group, 65, r1))
+            expected.append((name, group, 145, r2.translate(str.maketrans("ACGT", "TGCA"))[::-1]))
+        self.assertCountEqual(observed, expected)
+        header, *qc = rows(result / "qc.tsv")
+        self.assertEqual(header, ["status", "sample", "library", "flowcell", "lane",
+                                  "input_pairs", "surviving_pairs"])
+        self.assertCountEqual(qc, [
+            ["OK", "Trim", "A", "FC01", "1", "1", "1"],
+            ["OK", "Trim", "A", "FC01", "2", "2", "1"],
+            ["OK", "Trim", "A", "FC01", "3", "2", "1"],
+            ["WARNING", "Trim", "A", "FC01", "4", "2", "0"],
+        ])
 
     def check_mixed_batch(self, example, attempts, sif):
         workflow = example / "analysis"
@@ -598,6 +649,8 @@ class InstalledExample(unittest.TestCase):
             "WrongLabel": (first, second.replace("@A_01_1", "@A_01_1 1:N:0:1")),
             "Unequal": (first, second + second),
             "Empty": ("", ""),
+            "TrimEmpty": ("", ""),
+            "TrimMismatch": (first + first, second + second.replace("@A", "@B")),
             "Bad-gzip": (first, second),
             "Good": (first + first.replace("@A_01_1", "@next 1:N:0:1"),
                      second + second.replace("@A_01_1", "@next 2:N:0:1")),
@@ -618,7 +671,8 @@ class InstalledExample(unittest.TestCase):
                         compressed[10] |= 6  # Reserved DEFLATE block type.
                     path.write_bytes(compressed)
                     paths.append(path)
-                print(sample, "A", "FC01", "1", *paths, "none", sep="\t", file=inputs)
+                choice = "test-v1" if sample.startswith("Trim") else "none"
+                print(sample, "A", "FC01", "1", *paths, choice, sep="\t", file=inputs)
         gwflow(workflow, "run")
         # wait can report a failed sample before the other samples finish.
         deadline = time.monotonic() + 120
@@ -637,14 +691,15 @@ class InstalledExample(unittest.TestCase):
         logs = "\n".join(p.read_text() for p in (workflow / ".gwf/logs").rglob("*.stderr")
                          if p.is_file())
         self.assertCountEqual([path.parent.name for path in results.rglob("alignment.bam")],
-                              ["S1", "Good"])
+                              ["S1", "Trim", "Good"])
         for sample, reason in (("Mismatch", "identifiers"), ("Reversed", "mate label"),
                                ("WrongLabel", "mate label"), ("Unequal", "record counts"),
-                               ("Empty", "empty"), ("Bad-gzip", "invalid block type")):
+                               ("Empty", "empty"), ("Bad-gzip", "invalid block type"),
+                               ("TrimEmpty", "empty"), ("TrimMismatch", "identifiers")):
             self.assertTrue(any(f"Batch incomplete [{sample}]" in line and reason in line
                                 for line in logs.splitlines()), logs)
 
-    def check_alignment(self, result, sif, expected):
+    def check_read_groups(self, result, sif, expected):
         self.assertTrue((result / "alignment.bam.bai").is_file())
 
         lines = samtools_view(result, sif, "-h", "alignment.bam")
@@ -658,7 +713,10 @@ class InstalledExample(unittest.TestCase):
             self.assertEqual((group["SM"], group["LB"], group["PL"]),
                              (sample, library, "ILLUMINA"))
             self.assertNotIn("BC", group)
-        alignments = [line.split("\t") for line in lines if not line.startswith("@")]
+        return [line.split("\t") for line in lines if not line.startswith("@")]
+
+    def check_alignment(self, result, sif, expected):
+        alignments = self.check_read_groups(result, sif, expected)
         self.assertEqual([int(row[3]) for row in alignments], [471] * 4 + [721] * 4)
         observed = []
         for row in alignments:
