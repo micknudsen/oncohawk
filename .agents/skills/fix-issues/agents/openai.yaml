@@ -1,0 +1,3 @@
+interface:
+  display_name: "Fix Oncohawk Issues"
+  short_description: "Deliver Oncohawk tickets through CI and protected PRs"
