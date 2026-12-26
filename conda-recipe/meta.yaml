@@ -28,6 +28,7 @@ test:
     - oncohawk
     - oncohawk.alignment
     - oncohawk.analysis
+    - oncohawk.depth
     - oncohawk.downloads
     - oncohawk.images
     - oncohawk.knowledge

@@ -1,4 +1,4 @@
-"""Align each sample after checking the whole staged batch."""
+"""Validate the batch, align each sample, and report depth over the resolved exon."""
 
 from pathlib import Path
 

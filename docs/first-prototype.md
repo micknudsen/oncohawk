@@ -12,8 +12,7 @@ overlapping reads still present in the sample BAM.
 
 The current prototype prepares an indexed reference bundle, resolves an
 exon against its annotation, and stages the analysis images. It trims
-and aligns paired reads and marks duplicates offline. Depth reporting
-is pending. The expectations below describe the full milestone.
+and aligns paired reads, marks duplicates, and reports depth offline.
 
 Use Linux x86-64, Bash, Git, GNU coreutils, and Conda. First
 [prepare the local SIFs](#check-the-prototype-tools). In the same shell,
@@ -337,7 +336,7 @@ library and marks both mates of duplicate pairs. Oncohawk combines the
 marked libraries into one indexed sample BAM. The first run with this
 change recomputes earlier unmarked alignments.
 
-Each sample has its own task. Up to 100 ASCII letters and digits form a
+Each sample has its own alignment task. Up to 100 ASCII letters and digits form a
 literal sample key such as `S1`. Other identifiers use `id_` followed by
 the SHA-256 digest of the JSON-encoded sample name. The key identifies
 the sample's results directory and the suffix in the task list. Only
@@ -345,6 +344,31 @@ that sample's input rows with resolved adapters, read files, reference
 and indexes, and local BWA and SAMtools images enter the alignment. A sample with
 trimming enabled also depends on the Cutadapt image. The list of requested
 presets, knowledge bundle, and unrelated input rows stay outside the task.
+
+### Inspect per-base exon depth
+
+From `example/analysis`, confirm the current run succeeded before reading
+the result for sample `S1` and preset `test`.
+
+```sh
+gwflow status --json
+cat results/exon-depth/S1/test/depth.tsv
+```
+
+Each row gives the sample, preset, transcript version, exon number,
+contig, one-based position, and depth. Expect 40 rows for `TEST_TX.1`
+exon 2, from `synthetic1` position 501 through 540 inclusive, each at
+depth 2. SAMtools uses its default read filters, including exclusion
+of duplicate-marked reads. The BAM retains both mates of marked pairs.
+
+The depth task reads the prepared BED interval and the retained BAM
+and BAI. Changing the knowledge target alone reuses the alignment.
+The installed example also checks exon 3 at positions 1551 through
+1630, including all 80 positions with zero coverage.
+
+If SAMtools fails or omits a position, the depth task fails, and the
+analysis remains incomplete. Check the sample diagnostic in the job's
+stderr. A missing result cannot establish zero depth.
 
 ## Test inputs and independent expectations
 
@@ -402,7 +426,7 @@ and reported depth 2, one read per library.
 - [x] **Full BAM.** Verify the read groups and duplicate flags on both
   mates of all four matching pairs. Two of the three pairs from A must
   be marked. Any one may remain unmarked. The pair from B must be unmarked.
-- [ ] **Exon depth.** Exclude [duplicate-marked reads](adr/0012-mark-duplicates-per-library.md#exon-depth-in-the-first-prototype).
+- [x] **Exon depth.** Exclude [duplicate-marked reads](adr/0012-mark-duplicates-per-library.md#exon-depth-in-the-first-prototype).
   Check every target base for one contribution from A and one from B.
 - [ ] **Cleanup and reuse.** After routine cleanup, query the exon through
   the [retained index](adr/0013-retain-the-alignment-and-index.md#first-prototype)

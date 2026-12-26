@@ -7,7 +7,7 @@ import re
 from oncohawk.bundles import identity, readable_file, regular_file_stat
 from oncohawk.downloads import store_root
 from oncohawk.images import RECIPES, image_path, pin, verify_sif
-from oncohawk.knowledge import knowledge_errors, knowledge_plan
+from oncohawk.knowledge import knowledge_errors
 from oncohawk.reference import reference_errors, reference_plan
 
 ADAPTERS = {"test-v1": ("ACGTACGT", "TGCATGCA")}
@@ -111,14 +111,13 @@ def check_sheets(directory, errors):
     return samples, {sample: [row for _, row in pairs] for sample, pairs in inputs.items()}
 
 
-def check_resources(directory):
+def check_resources(directory, knowledge):
     errors = []
     setting = os.environ.get("ONCOHAWK_VERIFY_CHECKSUMS", "0")
     if setting not in ("0", "1"):
         errors.append("ONCOHAWK_VERIFY_CHECKSUMS must be 0 or 1")
     full = setting == "1"
     reference = reference_plan()
-    knowledge = knowledge_plan()
     bundles = directory / "bundles"
     errors.extend(reference_errors(bundles / "reference" / identity(reference),
                                    reference, full=full))
@@ -143,11 +142,11 @@ def check_resources(directory):
     return errors
 
 
-def validate_batch(directory):
+def validate_batch(directory, knowledge):
     errors = []
     samples, inputs = check_sheets(directory, errors)
     affected = ", ".join(samples)
-    for problem in check_resources(directory):
+    for problem in check_resources(directory, knowledge):
         errors.append(f"test [{affected}]: {problem}")
     if errors:
         raise SystemExit("Batch validation failed:\n" + "\n".join(errors))
