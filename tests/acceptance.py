@@ -162,10 +162,27 @@ class InstalledExample(unittest.TestCase):
                 self.assertEqual(separator, "+")
                 self.assertEqual(len(sequence), len(quality))
 
+        self.check_image_preparation()
         self.check_downloads()
         retained = self.check_reference(example, mates)
-        knowledge = self.check_knowledge(example, retained)
+        with patch.dict(os.environ, ONCOHAWK_IMAGES="",
+                        ONCOHAWK_MIRROR=Path("absent").resolve().as_uri(),
+                        ONCOHAWK_DOWNLOADS=str(Path("empty").resolve())):
+            knowledge = self.check_knowledge(example, retained)
+        with local_workers(example / "prepare_analysis"):
+            prepare(example / "prepare_analysis")
         self.check_analysis(example, retained, knowledge, expected)
+
+    def check_image_preparation(self):
+        subprocess.run(["oncohawk", "stage", "test", "staged"], check=True)
+        root = Path("images-only")
+        root.mkdir()
+        workflow = Path("staged/prepare_analysis").rename(root / "prepare_analysis")
+        with local_workers(workflow):
+            original = prepare(workflow)
+            self.assertEqual(prepare(workflow), original)
+            self.check_staged_images(root, workflow)
+        self.assertFalse((root / "bundles").exists())
 
     def check_downloads(self):
         subprocess.run(["oncohawk", "stage", "test", "cold"], check=True)
@@ -193,6 +210,8 @@ class InstalledExample(unittest.TestCase):
             with local_workers(reference):
                 prepare(reference)
             self.assertEqual(cached.read_bytes(), data)
+            self.assertCountEqual([path for path in requests if path.endswith(".sif")],
+                                  ["/bwa/image.sif", "/samtools/image.sif"])
             knowledge = cold / "knowledge"
             second = cold / "second"
             second.mkdir()
@@ -217,17 +236,26 @@ class InstalledExample(unittest.TestCase):
                 first.result()
                 waiter.result()
                 self.assertEqual(cached.read_bytes(), data)
-                self.assertEqual(requests.count("/synthetic-v1.fa"), 1)
+                self.assertCountEqual(requests, ["/synthetic-v1.fa", "/knowledge.json"])
                 requests.clear()
                 prepare(second)
                 self.assertFalse(requests)
 
                 original = prepare(knowledge)
+                self.assertEqual(prepare(knowledge), original)
+                self.assertFalse(requests)
+            before = bundle_snapshots(cold)
+            images = cold / "prepare_analysis"
+            with local_workers(images):
                 record = json.loads((supply / "cutadapt/image.json").read_text())
                 sif = downloads / record["sha256"] / "image.sif"
+                self.assertFalse(sif.exists())
+                prepare(images)
+                self.assertEqual(requests, ["/cutadapt/image.sif"])
+                requests.clear()
                 sif.unlink()
-                before = bundle_snapshots(cold)
-                self.assertEqual(prepare(knowledge), original)
+                prepare(images)
+                self.assertEqual(requests, ["/cutadapt/image.sif"])
                 self.assertTrue(sif.is_file())
                 self.assertEqual(bundle_snapshots(cold), before)
             self.assertEqual((downloads / hashlib.sha256(definition.read_bytes()).hexdigest()
@@ -366,7 +394,7 @@ class InstalledExample(unittest.TestCase):
             moved.rename(retained)
         return retained
 
-    def check_staged_images(self, example, workflow, original):
+    def check_staged_images(self, example, workflow):
         supplied = Path(os.environ["ONCOHAWK_IMAGES"])
         staged = example / "downloads"
         images = {}
@@ -377,6 +405,8 @@ class InstalledExample(unittest.TestCase):
             with path.open("rb") as stream:
                 self.assertEqual(hashlib.file_digest(stream, "sha256").hexdigest(), record["sha256"])
             images[tool] = path
+        report = json.loads((workflow / "results/images/report.json").read_text())
+        self.assertEqual(report, {tool: path.parent.name for tool, path in images.items()})
 
         absent = str(Path("absent-supply").resolve())
         subprocess.run(["gwflow", "-b", "local", "run"], cwd=workflow, check=True,
@@ -390,6 +420,13 @@ class InstalledExample(unittest.TestCase):
         self.assertEqual(catalog.read_text(), "{")
         catalog.write_text(json.dumps({**record, "sha256": images["bwa"].parent.name}))
         self.rejected(workflow, "recipe", ONCOHAWK_IMAGES=str(catalog.parent.parent))
+        # A mispackaged release pins the BWA bytes as Cutadapt. Only checking
+        # the embedded fingerprint catches the mix-up in an intact store.
+        release = Path("wrong-release").resolve()
+        package = shutil.copytree(Path(oncohawk.__file__).parent, release / "oncohawk")
+        shutil.copyfile(catalog, package / "data/cutadapt.json")
+        self.rejected(workflow, "embedded recipe mismatch", ONCOHAWK_IMAGES=absent,
+                      PYTHONPATH=str(release))
         cutadapt = images["cutadapt"]
         cutadapt.unlink()
         self.rejected(workflow, "cutadapt", ONCOHAWK_IMAGES=absent,
@@ -398,7 +435,7 @@ class InstalledExample(unittest.TestCase):
         self.rejected(workflow, "SIF checksum")
         self.assertEqual(cutadapt.read_bytes(), b"damaged")
         cutadapt.unlink()
-        self.assertEqual(prepare(workflow), original)
+        prepare(workflow)
         self.assertTrue(cutadapt.is_file())
 
     def check_knowledge(self, example, reference):
@@ -436,7 +473,7 @@ class InstalledExample(unittest.TestCase):
                 "target.bed": hashlib.sha256(bed.read_bytes()).hexdigest()
             })
             pristine = snapshot(bundle)
-            self.check_staged_images(example, workflow, original)
+            self.assertEqual(prepare(workflow), original)
             self.assertEqual(snapshot(bundle), pristine)
             metadata = bundle / "manifest.json"
             saved = metadata.read_bytes()
@@ -517,7 +554,7 @@ class InstalledExample(unittest.TestCase):
             (example / name).unlink()
         with mirror(Path("mirror")) as (requests, _, _), local_workers(workflow):
             backup = image.rename("saved-image")
-            for command in (("status", "--json"), ("run", "--dry-run")):
+            for command in (("status", "--json"), ("run", "--dry-run"), ("run",)):
                 self.rejected(workflow, str(image.resolve()), *command)
                 self.assertFalse(image.exists())
             missing = index.rename("saved-index")
@@ -610,6 +647,13 @@ class InstalledExample(unittest.TestCase):
             with patch.dict(os.environ, ONCOHAWK_VERIFY_CHECKSUMS="1"):
                 attempts = prepare(workflow)
             original = self.check_cleanup(workflow, sif, expected, attempts)
+            # S1 uses no trimming. Restoring Cutadapt must leave its attempts reusable.
+            image.unlink()
+            with local_workers(example / "prepare_analysis"), patch.dict(
+                os.environ, ONCOHAWK_IMAGES=str(record.parents[1])
+            ):
+                prepare(example / "prepare_analysis")
+            self.assertEqual(prepare(workflow), attempts)
             self.assertEqual(bundle_snapshots(example), bundles)
             self.assertFalse(list((example / "downloads").glob("*/resource")))
             self.check_changed_target(example, original)

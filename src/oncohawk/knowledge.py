@@ -10,7 +10,6 @@ from gwflow import Task, task_template
 
 from oncohawk.bundles import bundle_errors, check_existing, identity, publish_bundle, read_json
 from oncohawk.downloads import checksum, preparation_store, resource
-from oncohawk.images import stage_images
 from oncohawk.reference import ANNOTATION, reference_plan, verify_reference
 
 DEFINITION = Path(__file__).parent / "data/test/knowledge.json"
@@ -114,7 +113,6 @@ def prepare_knowledge(gwf, directory, *, definition=DEFINITION):
         plan, bed = prepare_target(directory, definition, path)
         bundle = directory / "bundles/knowledge" / identity(plan)
         check_existing(gwf, bundle, lambda path: verify_knowledge(path, plan, bed))
-        stage_images(root)
     except (OSError, ValueError) as error:
         raise SystemExit(str(error)) from error
     reference = directory / "bundles/reference" / plan["reference"]

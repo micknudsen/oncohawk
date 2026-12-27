@@ -32,9 +32,11 @@ test:
     - oncohawk.downloads
     - oncohawk.images
     - oncohawk.knowledge
+    - oncohawk.prepare_analysis
     - oncohawk.reference
   commands:
     - oncohawk stage test example
+    - test -f example/prepare_analysis/workflow.py
 
 about:
   summary: {{ project["description"] }}
