@@ -26,13 +26,18 @@ bundle to select targets and interpret results.
 
 ## Selecting bundles for preparation
 
-All three workflows use the same analysis preset names. Each preparation
-workflow accepts one or more presets and processes each distinct bundle
-identity once per invocation. Reference preparation builds or reuses each
+All four workflows use the same analysis preset names. Each preparation
+workflow accepts one or more presets. Both bundle preparation workflows
+process each distinct bundle identity once per invocation.
+Reference preparation builds or reuses each
 [shared reference bundle](0002-reuse-bundles-across-releases.md#sharing-a-reference-across-analysis-presets)
 once even when several presets require it. Knowledge preparation requires
 the exact reference for each preset and builds or reuses the corresponding
-knowledge bundles. Administrators can prepare several presets together
+knowledge bundles.
+
+[Analysis image preparation](0015-separate-preparation-of-analysis-images.md)
+uses the installed presets to stage each distinct analysis image once per
+invocation. Administrators can prepare images for several presets together
 before analysts select the appropriate presets for each sample.
 
 ## Knowledge definitions

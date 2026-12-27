@@ -1,21 +1,21 @@
-# Keep downloads in the two bundle preparation workflows
+# Keep downloads in the three preparation workflows
 
-Only reference and knowledge preparation may download resources or container
-images. The Oncohawk analysis workflow uses local files exclusively and stops
+Only reference, knowledge, and analysis image preparation may download
+files. Sample analysis uses local files exclusively and stops
 if a required input or image is missing. This keeps sample runs independent
 of network and registry availability.
 
 ## Automatic downloads during preparation
 
-Both preparation workflows automatically download missing public resources
-and SIFs from the sources specified by the release. They verify the
+Each preparation workflow automatically downloads the missing files it
+needs from the sources specified by the release. All three verify the
 [checksums](0009-bundle-verification.md) of downloaded files and any copies
 supplied by the operator. Reuse matching files. On a mismatch, stop and
 identify the affected file without overwriting it.
 
 ## Persistent download directory
 
-Both preparation workflows share a configurable directory for downloaded
+All three preparation workflows share a configurable directory for downloaded
 resources and SIFs across Oncohawk releases. Keep it separate from prepared
 bundles and gwflow's managed work, results, and execution history. This
 uses additional storage but lets preparation reuse verified downloads
@@ -45,16 +45,17 @@ to proceed concurrently.
 
 ## Container images
 
-Reference preparation downloads and verifies the SIFs it needs. Knowledge
-preparation downloads and verifies both its own SIFs and all SIFs needed
-for sample analysis across the selected presets. It checks these images
-even when it reuses every knowledge bundle.
+Reference preparation downloads and verifies the SIFs it needs for indexing.
+Knowledge preparation neither checks nor downloads SIFs.
+[Analysis image preparation](0015-separate-preparation-of-analysis-images.md)
+checks every distinct SIF needed for sample analysis across the selected
+presets on every invocation and retrieves only missing images.
 
 Use local SIF paths for analysis targets. With a registry reference,
 [gwflow can pull a missing image during run, dry-run, or status](https://github.com/MOMA-AUH/gwflow/blob/v1.2.0/docs/reference.md#L1265-L1270).
 An empty cache must never cause a download during analysis.
 
 Store the images separately from the bundles. If only an analysis image
-changes, an administrator can rerun knowledge preparation to stage it
+changes, an administrator can rerun `prepare_analysis` to stage it
 without changing either [bundle identity](0002-reuse-bundles-across-releases.md)
 or rebuilding either bundle.

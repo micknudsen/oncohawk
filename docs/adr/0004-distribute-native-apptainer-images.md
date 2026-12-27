@@ -7,8 +7,9 @@ and publishes new SIFs to GitHub Container Registry. The Conda package records
 each image's immutable registry manifest digest for retrieval and its SIF
 checksum for file verification.
 
-At installation sites, [bundle preparation](0008-keep-downloads-in-bundle-preparation.md)
-handles any required image downloads. Sample analysis uses local SIF paths.
+At installation sites, reference preparation downloads images for indexing.
+[A separate workflow](0015-separate-preparation-of-analysis-images.md)
+stages images for sample analysis, which uses local SIF paths.
 
 ## Reuse across builds
 
