@@ -3,7 +3,7 @@
 [GitHub issue #1](https://github.com/micknudsen/oncohawk/issues/1) contains
 the specification. The checks below form one end-to-end acceptance test.
 
-The first prototype runs [three independent gwflow workflows](adr/0001-independent-workflows.md)
+The first prototype runs [four independent gwflow workflows](adr/0001-independent-workflows.md)
 with real bioinformatics tools and one synthetic preset. The expected
 result is **2× depth at every base of the selected exon**, with four
 overlapping reads still present in the sample BAM.
@@ -94,6 +94,8 @@ all three fingerprints. Oncohawk version and runner updates alone affect none.
 
 Use the environment from the latest-version check. Choose a new destination
 for each example. Staging refuses to overwrite an existing directory.
+You can [prepare the analysis images](#prepare-the-analysis-images) as soon
+as you stage the example, or follow the steps below in order.
 
 ```sh
 conda activate "$work/qualification/latest"
@@ -128,10 +130,10 @@ say `reused` and give the original identity.
 
 ### Share verified downloads
 
-Both preparations use `example/downloads` by default. To share files
+All three preparations use `example/downloads` by default. To share files
 across separately staged examples or package versions, set
 `ONCOHAWK_DOWNLOADS` to the same absolute directory in both terminals
-before preparing either bundle. Use a shared filesystem with cross-node
+before the first preparation. Use a shared filesystem with cross-node
 `flock` and atomic rename support. Keep downloads outside the bundle
 directory and all workflow directories, including work, results, and
 execution history.
@@ -145,8 +147,9 @@ execution history.
 
 Preparation checks staged resource files in place. If one is missing,
 it checks the shared directory and retrieves a missing copy. Reference
-preparation stages BWA and SAMtools. Knowledge preparation stages all
-three images. You can unset `ONCOHAWK_IMAGES` once they are staged.
+preparation stages BWA and SAMtools independently. Analysis image
+preparation stages all three images. You can unset `ONCOHAWK_IMAGES`
+once they are staged.
 For a published image, preparation can pull its pinned manifest with
 Apptainer and verify the resulting SIF against its separate file digest.
 
@@ -191,8 +194,8 @@ identity and preserves the original indexes.
 
 ### Prepare the knowledge bundle
 
-Keep the same environment and absolute `ONCOHAWK_IMAGES` path. In the first
-terminal, start a separate worker pool from `example/reference`.
+Knowledge preparation uses Python and neither checks nor retrieves images.
+In the first terminal, start a separate worker pool from `example/reference`.
 
 ```sh
 cd ../knowledge
@@ -211,7 +214,6 @@ gwflow status --json
 cat results/knowledge/report.json
 cat ../bundles/knowledge/*/manifest.json
 cat ../bundles/knowledge/*/target.bed
-ls "${ONCOHAWK_DOWNLOADS:-../downloads}"/*/image.sif
 gwflow run
 gwflow wait --interval 1
 gwflow status --json
@@ -231,14 +233,48 @@ affecting resolution. A new release selecting a different exon gets a
 separate bundle. The installed check simulates this with exon 3 and
 verifies that both the original BED and reference indexes survive.
 
-Every knowledge preparation checks the SIF checksums and embedded recipes,
-including when gwflow reuses a completed attempt. If an analysis SIF is
-missing, rerun knowledge preparation with a [source for that image](#share-verified-downloads).
-Restoring an analysis image leaves both bundle identities intact.
+### Prepare the analysis images
+
+The [independent image workflow](adr/0015-separate-preparation-of-analysis-images.md)
+uses the installed `test` preset and the [shared download directory](#share-verified-downloads).
+It needs no bundles, staged resource files, sheets, or reads. If an older
+staged example lacks this workflow, stage a new example and copy only
+`prepare_analysis/` alongside the original `analysis/`.
+You can also copy just `workflow.py` from `prepare_analysis/` into a fresh
+working directory and set `ONCOHAWK_DOWNLOADS` to the shared path.
+
+For the staged example, start in `example/knowledge` in both terminals.
+Keep the same environment and absolute `ONCOHAWK_IMAGES` path for the
+local SIFs. In the first terminal, run the workers.
+
+```sh
+cd ../prepare_analysis
+gwflow config set backend local
+gwflow workers -n 2 --max-memory 2g
+```
+
+In the second terminal, prepare the images and inspect the worker's
+report of verified SHA-256 digests for BWA, SAMtools, and Cutadapt.
+
+```sh
+cd ../prepare_analysis
+gwflow run
+gwflow wait --interval 1
+gwflow status --json
+cat results/images/report.json
+ls "${ONCOHAWK_DOWNLOADS:-../downloads}"/*/image.sif
+```
+
+Stop the workers with Ctrl+C. Every time gwflow loads this preparation
+workflow, including for status or a dry run, it checks SIF checksums and
+embedded recipes and retrieves missing images. This also applies when
+gwflow can reuse a previous report. To restore Cutadapt, repeat this
+step with a [source for the missing image](#share-verified-downloads).
+You can leave both bundles and their preparation histories alone.
 
 ### Validate and align the batch offline
 
-Start the third workflow from `example/knowledge` after both preparations
+Start sample analysis from `example/prepare_analysis` after all three preparations
 succeed. Keep the same `ONCOHAWK_DOWNLOADS` setting and Conda environment.
 You can disconnect from the network. The installed check removes the
 staged FASTA, GTF, and definition, monitors a local download mirror for
@@ -251,7 +287,7 @@ gwflow config set backend local
 gwflow workers -n 2 --max-memory 2g
 ```
 
-In the second terminal, also start from `example/knowledge`.
+In the second terminal, also start from `example/prepare_analysis`.
 
 ```sh
 cd ../analysis
@@ -288,7 +324,7 @@ exact expected paths. It never starts preparation or retrieves missing
 files. Routine startup can miss truncated or changed contents. Set
 `ONCOHAWK_VERIFY_CHECKSUMS=1` to verify every bundle payload and local
 SIF against its SHA-256 digest. Leave it unset or use `0` for routine
-checks. Both preparations always verify checksums.
+checks. All three preparation workflows always verify checksums.
 
 ### Inspect the alignment
 
@@ -464,10 +500,12 @@ and reported depth 2, one read per library.
 - [x] **Prepare knowledge bundle.** Resolve the human-readable exon
   definition against the prepared reference. Compare the BED interval
   with the expected coordinates. Verify reuse on a second preparation
-  and confirm the analysis images are available locally.
+  with no images available.
+- [x] **Prepare analysis images.** Stage the three verified images without
+  bundles or input data. Reject damaged images and incorrect recipes.
 - [x] **Share downloads.** Check cold preparation, concurrent access,
   failed transfers, reuse from independent directories, and restoration
-  of an analysis image on a knowledge bundle hit.
+  of Cutadapt without changing either bundle or rerunning the untrimmed alignment.
 - [x] **Validate offline.** Check both sheets, bundles, and staged images
   together, report independent errors, and verify that a rejected batch
   leaves no analysis attempts.
